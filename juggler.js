@@ -104,6 +104,8 @@
         hsl[1].toFixed(1) + '% ' + l.toFixed(1) + '%)';
     });
     document.documentElement.setAttribute('data-theme', S.dark ? 'dark' : 'light');
+    var learnLink = $('learn-link');
+    if (learnLink) learnLink.href = S.dark ? 'juggler-learn.html?dark=1' : 'juggler-learn.html';
   }
   rebuildColors();
 

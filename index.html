@@ -27,14 +27,15 @@
   }
   canvas { display: block; }
 
-  button {
+  button, .btn {
     font: inherit; color: var(--ink); background: var(--card);
     border: 1px solid var(--rule); border-radius: 6px;
     min-height: 36px; padding: 0 12px; cursor: pointer;
+    text-decoration: none; display: inline-flex; align-items: center; justify-content: center;
   }
-  button:hover { border-color: var(--ink); }
+  button:hover, .btn:hover { border-color: var(--ink); }
 
-  #panel-toggle { position: fixed; top: 12px; right: 12px; }
+  #top-bar { position: fixed; top: 12px; right: 12px; display: flex; gap: 8px; align-items: center; }
   #panel {
     position: fixed; top: 56px; right: 12px;
     width: min(290px, calc(100vw - 24px));
@@ -58,7 +59,10 @@
 <body>
 <canvas id="canvas"></canvas>
 
-<button id="panel-toggle" type="button" aria-expanded="false" aria-controls="panel">Controls</button>
+<div id="top-bar">
+  <a id="learn-link" class="btn" href="juggler-learn.html">Watch it learn</a>
+  <button id="panel-toggle" type="button" aria-expanded="false" aria-controls="panel">Controls</button>
+</div>
 <div id="panel" hidden>
   <div class="buttons">
     <button id="play" type="button">Pause</button>
@@ -96,7 +100,7 @@
   <label class="check"><input id="dark" type="checkbox"> Dark theme</label>
 </div>
 
-<script src="data.js?v=4"></script>
-<script src="juggler.js?v=4"></script>
+<script src="data.js?v=5"></script>
+<script src="juggler.js?v=5"></script>
 </body>
 </html>

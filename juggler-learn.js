@@ -521,6 +521,8 @@
   function applyTheme(syncUrl) {
     document.documentElement.setAttribute('data-theme', state.dark ? 'dark' : 'light');
     $('dark').checked = !!state.dark;
+    var homeLink = $('home-link');
+    if (homeLink) homeLink.href = state.dark ? 'index.html?dark=1' : 'index.html';
     lastChartKey = '';
     if (syncUrl) {
       var p = new URLSearchParams(location.search);

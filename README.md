@@ -2,13 +2,25 @@
 
 Two zero-dependency HTML5 Canvas juggling projects in plain JavaScript:
 
-1. **Juggler learns to juggle** — a browser-based neuroevolution demo where a tiny neural network learns from scratch to catch, hold, and aim throws for 1, 2, and 3 balls.
-2. **Juggler juggling jugglers** — an interactive Canvas recreation of the looping "juggler juggling jugglers" animation.
+1. **Juggler juggling jugglers** — an interactive Canvas recreation of the looping "juggler juggling jugglers" animation (the main homepage at `/juggler/`).
+2. **Juggler learns to juggle** — a browser-based neuroevolution demo linked from the top bar where a tiny neural network learns from scratch to catch, hold, and aim throws for 1, 2, and 3 balls.
 
-## Live Demos
+## Live Demo
 
+- **Homepage:** https://anil.diwi.org/juggler/ (links directly to **Watch it learn** in the top bar)
 - **Juggler learns to juggle:** https://anil.diwi.org/juggler/juggler-learn.html
-- **Juggler juggling jugglers:** https://anil.diwi.org/juggler/
+
+## Juggler Juggling Jugglers
+
+Files: [`index.html`](index.html), [`juggler.js`](juggler.js), [`data.js`](data.js)
+
+An interactive HTML5 Canvas recreation of one large juggler juggling 5 smaller jugglers who share a looping track while juggling 20 balls across 4 orbits (2 orange, 1 red, 1 navy).
+
+- Smoothly interpolates keyframed tracks from [`data.js`](data.js) with Catmull-Rom splines over a 270-frame cycle (54-frame stagger between small jugglers).
+- Scales cleanly to any viewport and device pixel ratio.
+- Includes a top-right **Watch it learn** link to [`juggler-learn.html`](juggler-learn.html) that carries over the current theme.
+
+**Controls:** play/pause (`Space`), loop scrubber, speed, ball size, line thickness, motion trails, ball count, ball hue shift, dark theme, and reset. All control values sync to URL query parameters, and `?frame=N` opens the animation paused on a specific frame.
 
 ## Juggler Learns to Juggle
 
@@ -26,17 +38,6 @@ A small feedforward neural network controls two stick-figure hands and aims ever
 - **Visualizers:** live firing network diagram (blue pushes, orange holds back, line thickness = weight magnitude) and a learning-curve chart showing best vs. average score across generations with dotted markers for level-ups.
 
 **Controls:** pause/resume training (`Space`), start a new brain, switch between automatic curriculum and fixed 1/2/3-ball mode, adjust training speed and playback speed, and toggle dark theme (`?dark=1`).
-
-## Juggler Juggling Jugglers
-
-Files: [`index.html`](index.html), [`juggler.js`](juggler.js), [`data.js`](data.js)
-
-An interactive HTML5 Canvas recreation of one large juggler juggling 5 smaller jugglers who share a looping track while juggling 20 balls across 4 orbits (2 orange, 1 red, 1 navy).
-
-- Smoothly interpolates keyframed tracks from [`data.js`](data.js) with Catmull-Rom splines over a 270-frame cycle (54-frame stagger between small jugglers).
-- Scales cleanly to any viewport and device pixel ratio.
-
-**Controls:** play/pause (`Space`), loop scrubber, speed, ball size, line thickness, motion trails, ball count, ball hue shift, dark theme, and reset. All control values sync to URL query parameters, and `?frame=N` opens the animation paused on a specific frame.
 
 ## Running Locally
 
