@@ -12,15 +12,16 @@ Two zero-dependency HTML5 Canvas juggling projects in plain JavaScript:
 
 ## Juggler Juggling Jugglers
 
-Files: [`index.html`](index.html), [`juggler.js`](juggler.js), [`data.js`](data.js)
+Files: [`index.html`](index.html), [`juggler.js`](juggler.js), [`renderer.js`](renderer.js), [`scene-juggled.js`](scene-juggled.js), [`data.js`](data.js)
 
 An interactive HTML5 Canvas recreation of one large juggler juggling 5 smaller jugglers who share a looping track while juggling 20 balls across 4 orbits (2 orange, 1 red, 1 navy).
 
+- Structured around a reusable Canvas renderer ([`renderer.js`](renderer.js)), a schema-driven player ([`juggler.js`](juggler.js)), and a scene registry so additional animations can plug into the same UI and rendering pipeline.
 - Smoothly interpolates keyframed tracks from [`data.js`](data.js) with Catmull-Rom splines over a 270-frame cycle (54-frame stagger between small jugglers).
 - Scales cleanly to any viewport and device pixel ratio.
 - Includes a top-right **Watch it learn** link to [`juggler-learn.html`](juggler-learn.html) that carries over the current theme.
 
-**Controls:** play/pause (`Space`), loop scrubber, speed, ball size, line thickness, motion trails, ball count, ball hue shift, dark theme, and reset. All control values sync to URL query parameters, and `?frame=N` opens the animation paused on a specific frame.
+**Controls:** play/pause (`Space`), step back/forward (`←`/`→`, `Shift` for 5×), reverse, loop scrubber, speed, ball size, line thickness, motion trails, ball count, ball hue shift, orbit paths, horizontal mirror, dark theme, layer toggles (big/small jugglers and orange/red/navy orbits), spotlight mode, follow-cam, and reset. All control values sync to URL query parameters, and `?frame=N` opens the animation paused on a specific frame.
 
 ## Juggler Learns to Juggle
 
@@ -57,7 +58,9 @@ There are no dependencies or build steps.
 | File | Description |
 | --- | --- |
 | [`index.html`](index.html) | Page and controls UI for the "juggler juggling jugglers" animation |
-| [`juggler.js`](juggler.js) | Canvas renderer, spline sampling, trails, theme, and URL-synced controls |
+| [`juggler.js`](juggler.js) | Scene-agnostic player shell, schema-driven controls, transport, theme, and URL sync |
+| [`renderer.js`](renderer.js) | Canvas renderer, scene registry, color helpers, guide paths, trails, and camera transforms |
+| [`scene-juggled.js`](scene-juggled.js) | "Juggled jugglers" scene definition, spline sampling, layer/spotlight/follow-cam logic |
 | [`data.js`](data.js) | Extracted looping tracks for the big juggler, small jugglers, and 4 ball orbits |
 | [`juggler-learn.html`](juggler-learn.html) | Page, layout, stats, and controls UI for the neuroevolution demo |
 | [`juggler-learn.js`](juggler-learn.js) | Simulation, neural net, neuroevolution trainer, Web Worker, and canvas visualizers |

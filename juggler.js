@@ -1,332 +1,445 @@
 (function () {
   'use strict';
 
-  var D = window.JUGGLER_DATA;
-  var canvas = document.getElementById('canvas');
-  var ctx = canvas.getContext('2d');
+  var Juggler = window.Juggler;
+  var util = Juggler.util;
+  var clamp = util.clamp;
+  var mod = util.mod;
+  var scenes = Juggler.scenes;
+  var renderer = new Juggler.Renderer(document.getElementById('canvas'));
 
-  // Everything is drawn in the coordinate space of the reference recording
-  // (1206 px wide). The view box is fitted and centred to the window.
-  var VIEW = { x: 150, y: 130, w: 910, h: 1520 };
+  function $(id) { return document.getElementById(id); }
 
-  var FPS = 60;
-  var N = D.N;              // frames in the full small-juggler cycle
-  var PERIOD = D.period;    // frames between identical looks (N / 5 jugglers)
-  var NUM_SMALL = 5;
+  // ── DOM references ────────────────────────────────────────────
 
-  var BALL_R = 7.5;
-  var MAX_TRAIL = 60;
+  var panel = $('panel');
+  var toggle = $('panel-toggle');
+  var playBtn = $('play');
+  var resetBtn = $('reset');
+  var stepBackBtn = $('step-back');
+  var stepFwdBtn = $('step-fwd');
+  var reverseBtn = $('reverse');
+  var scrub = $('scrub');
+  var scrubOut = $('scrub-out');
+  var sceneRow = $('scene-row');
+  var sceneSelect = $('scene');
+  var globalContainer = $('global-controls');
+  var sceneContainer = $('scene-controls');
+  var learnLink = $('learn-link');
 
-  var HEAD_SMALL = { rx: 23.5, ry: 30.5 };
-  var HEAD_BIG = { rx: 25, ry: 31 };
+  // ── schema helpers ────────────────────────────────────────────
 
-  var THEMES = [
-    { bg: '#ffffff', ink: '#1a1923', lift: 0 },
-    { bg: '#111017', ink: '#ecebf2', lift: 0.35 }
-  ];
-  var BASE_COLORS = { orange: '#e77e17', red: '#b90e21', navy: '#150b75' };
+  function getGlobalSchema(sc) {
+    return [
+      {
+        type: 'range', id: 'speed', label: 'Speed',
+        min: 0, max: 3, step: 0.05, default: 1,
+        format: function (v) { return v.toFixed(2) + '\u00d7'; }
+      },
+      {
+        type: 'range', id: 'size', label: 'Ball size',
+        min: 0.4, max: 3, step: 0.05, default: 1,
+        format: function (v) { return v.toFixed(2) + '\u00d7'; }
+      },
+      {
+        type: 'range', id: 'line', label: 'Line thickness',
+        min: 1, max: 8, step: 0.25, default: 3,
+        format: function (v) { return v.toFixed(2).replace(/\.?0+$/, ''); }
+      },
+      {
+        type: 'range', id: 'trail', label: 'Trails',
+        min: 0, max: util.MAX_TRAIL, step: 1, integer: true, default: 0,
+        format: function (v) { return v ? v + ' frames' : 'off'; }
+      },
+      {
+        type: 'range', id: 'balls', label: 'Balls',
+        min: 0, max: sc.maxBalls, step: 1, integer: true, default: sc.maxBalls,
+        format: function (v) { return String(v); }
+      },
+      {
+        type: 'range', id: 'hue', label: 'Ball colour shift',
+        min: 0, max: 360, step: 1, integer: true, default: 0,
+        format: function (v) { return v + '\u00b0'; }
+      },
+      { type: 'checkbox', id: 'paths', label: 'Show orbit paths', default: 0 },
+      { type: 'checkbox', id: 'mirror', label: 'Mirror horizontally', default: 0 },
+      { type: 'checkbox', id: 'dark', label: 'Dark theme', default: 0 }
+    ];
+  }
 
-  // ── settings ──────────────────────────────────────────────────
+  function iterControls(schema, fn) {
+    for (var i = 0; i < schema.length; i++) {
+      var item = schema[i];
+      if (item.type === 'toggles') {
+        for (var j = 0; j < item.items.length; j++) {
+          fn(item.items[j], 'toggle');
+        }
+      } else {
+        fn(item, item.type);
+      }
+    }
+  }
 
-  var DEFAULTS = { speed: 1, size: 1, line: 3, trail: 0, balls: 20, hue: 0, dark: 0 };
-  var LIMITS = {
-    speed: [0, 3], size: [0.4, 3], line: [1, 8], trail: [0, MAX_TRAIL],
-    balls: [0, 20], hue: [0, 360], dark: [0, 1]
-  };
-  var INTEGER = { trail: 1, balls: 1, hue: 1, dark: 1 };
+  function findScene(id) {
+    for (var i = 0; i < scenes.length; i++) {
+      if (scenes[i].id === id) return scenes[i];
+    }
+    return scenes[0];
+  }
 
-  function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
-  function mod(a, n) { return ((a % n) + n) % n; }
+  // ── state ─────────────────────────────────────────────────────
 
   var params = new URLSearchParams(location.search);
+  var scene = findScene(params.get('scene'));
+  var globalSchema = getGlobalSchema(scene);
+  var frame = scene.createFrame();
+  var palette = {};
   var S = {};
-  Object.keys(DEFAULTS).forEach(function (k) {
-    var v = parseFloat(params.get(k));
-    if (!isFinite(v)) { S[k] = DEFAULTS[k]; return; }
-    v = clamp(v, LIMITS[k][0], LIMITS[k][1]);
-    S[k] = INTEGER[k] ? Math.round(v) : v;
-  });
+  var defaults = {};
+  var integerKeys = {};
+  var controlUpdaters = {};
+  var swatchEls = [];
+
+  function parseControlValue(def, kind, raw) {
+    if (kind === 'select') {
+      if (raw !== null) {
+        for (var i = 0; i < def.options.length; i++) {
+          if (def.options[i].value === raw) return raw;
+        }
+      }
+      return def.default;
+    }
+    var v = parseFloat(raw);
+    if (!isFinite(v)) return def.default;
+    if (kind === 'range') {
+      v = clamp(v, def.min, def.max);
+      return def.integer ? Math.round(v) : v;
+    }
+    return clamp(Math.round(v), 0, 1);
+  }
+
+  function initState(sourceParams, keepGlobals) {
+    var prev = S;
+    globalSchema = getGlobalSchema(scene);
+    S = {};
+    defaults = {};
+    integerKeys = {};
+
+    iterControls(globalSchema, function (def, kind) {
+      defaults[def.id] = def.default;
+      if (def.integer || kind === 'checkbox' || kind === 'toggle') integerKeys[def.id] = true;
+      if (keepGlobals && prev[def.id] !== undefined) {
+        S[def.id] = parseControlValue(def, kind, String(prev[def.id]));
+      } else {
+        S[def.id] = parseControlValue(def, kind, sourceParams ? sourceParams.get(def.id) : null);
+      }
+    });
+
+    defaults.reverse = 0;
+    integerKeys.reverse = true;
+    S.reverse = (keepGlobals && prev.reverse !== undefined)
+      ? (prev.reverse ? 1 : 0)
+      : parseControlValue({ default: 0 }, 'checkbox', sourceParams ? sourceParams.get('reverse') : null);
+
+    var sceneSchema = scene.controls || [];
+    iterControls(sceneSchema, function (def, kind) {
+      defaults[def.id] = def.default;
+      if (def.integer || kind === 'checkbox' || kind === 'toggle') integerKeys[def.id] = true;
+      S[def.id] = parseControlValue(def, kind, sourceParams ? sourceParams.get(def.id) : null);
+    });
+  }
+
+  initState(params, false);
 
   // Playback state. ?frame=N opens the page paused on that frame.
   var pos = 0;
   var playing = true;
   var frameParam = parseFloat(params.get('frame'));
   var pinnedFrame = isFinite(frameParam) ? params.get('frame') : null;
-  if (isFinite(frameParam)) { pos = mod(frameParam, N); playing = false; }
-
-  // ── canvas sizing ─────────────────────────────────────────────
-
-  var W, H, dpr, scale, offX, offY;
-
-  function resize() {
-    dpr = window.devicePixelRatio || 1;
-    W = window.innerWidth;
-    H = window.innerHeight;
-    canvas.width = Math.round(W * dpr);
-    canvas.height = Math.round(H * dpr);
-    canvas.style.width = W + 'px';
-    canvas.style.height = H + 'px';
-    scale = Math.min(W / VIEW.w, H / VIEW.h);
-    offX = (W - VIEW.w * scale) / 2 - VIEW.x * scale;
-    offY = (H - VIEW.h * scale) / 2 - VIEW.y * scale;
+  if (isFinite(frameParam)) {
+    pos = mod(frameParam, scene.duration);
+    playing = false;
   }
-  window.addEventListener('resize', resize);
-  resize();
 
-  // ── colours ───────────────────────────────────────────────────
+  // ── colour & theme ────────────────────────────────────────────
 
-  function hexToHsl(hex) {
-    var r = parseInt(hex.slice(1, 3), 16) / 255;
-    var g = parseInt(hex.slice(3, 5), 16) / 255;
-    var b = parseInt(hex.slice(5, 7), 16) / 255;
-    var max = Math.max(r, g, b), min = Math.min(r, g, b);
-    var d = max - min, l = (max + min) / 2, h = 0, s = 0;
-    if (d) {
-      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-      if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
-      else if (max === g) h = (b - r) / d + 2;
-      else h = (r - g) / d + 4;
-      h *= 60;
+  function updateSwatches() {
+    for (var i = 0; i < swatchEls.length; i++) {
+      var el = swatchEls[i];
+      var key = el.getAttribute('data-swatch');
+      el.style.backgroundColor = palette[key] || key;
     }
-    return [h, s * 100, l * 100];
   }
 
-  var BASE_HSL = {};
-  Object.keys(BASE_COLORS).forEach(function (c) { BASE_HSL[c] = hexToHsl(BASE_COLORS[c]); });
-
-  var ballColor = {};
   function rebuildColors() {
-    var theme = THEMES[S.dark];
-    Object.keys(BASE_HSL).forEach(function (c) {
-      var hsl = BASE_HSL[c];
-      var l = hsl[2] + (100 - hsl[2]) * theme.lift;
-      ballColor[c] = 'hsl(' + ((hsl[0] + S.hue) % 360).toFixed(1) + ' ' +
-        hsl[1].toFixed(1) + '% ' + l.toFixed(1) + '%)';
-    });
+    var theme = util.THEMES[S.dark ? 1 : 0];
+    palette = util.buildPalette(scene.palette || {}, S.hue, theme.lift);
     document.documentElement.setAttribute('data-theme', S.dark ? 'dark' : 'light');
-    var learnLink = $('learn-link');
-    if (learnLink) learnLink.href = S.dark ? 'juggler-learn.html?dark=1' : 'juggler-learn.html';
-  }
-  rebuildColors();
-
-  // ── sampling ──────────────────────────────────────────────────
-
-  function cr(p0, p1, p2, p3, u) {
-    var u2 = u * u, u3 = u2 * u;
-    return 0.5 * ((2 * p1) + (-p0 + p2) * u +
-      (2 * p0 - 5 * p1 + 4 * p2 - p3) * u2 +
-      (-p0 + 3 * p1 - 3 * p2 + p3) * u3);
-  }
-
-  // Sample a looping track of `len` entries; each entry is an array of numbers.
-  function sample(track, len, f, out) {
-    f = mod(f, len);
-    var i = Math.floor(f), u = f - i;
-    var a = track[(i - 1 + len) % len], b = track[i % len],
-        c = track[(i + 1) % len], d = track[(i + 2) % len];
-    for (var k = 0; k < b.length; k++) out[k] = cr(a[k], b[k], c[k], d[k], u);
-    return out;
-  }
-
-  // ── drawing primitives ────────────────────────────────────────
-
-  function line(pts) {
-    ctx.beginPath();
-    ctx.moveTo(pts[0], pts[1]);
-    for (var i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1]);
-    ctx.stroke();
-  }
-
-  function head(x, y, h) {
-    ctx.beginPath();
-    ctx.ellipse(x, y, h.rx, h.ry, 0, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-
-  function arms(hx, hy, shL, shR, a) {
-    // a = [lex, ley, lhx, lhy, rex, rey, rhx, rhy] relative to head centre
-    line([shL[0], shL[1], hx + a[0], hy + a[1], hx + a[2], hy + a[3]]);
-    line([shR[0], shR[1], hx + a[4], hy + a[5], hx + a[6], hy + a[7]]);
-  }
-
-  function drawSmall(hx, hy, a) {
-    var cx = hx + 1.5;
-    head(hx, hy, HEAD_SMALL);
-    ctx.beginPath();
-    ctx.moveTo(cx - 52, hy + 40);
-    ctx.lineTo(cx + 52, hy + 40);
-    ctx.lineTo(cx + 40.5, hy + 141);
-    ctx.lineTo(cx - 40.5, hy + 141);
-    ctx.closePath();
-    ctx.stroke();
-    arms(hx, hy, [cx - 52, hy + 40], [cx + 52, hy + 40], a);
-  }
-
-  function drawBig(hx, hy, a) {
-    var cx = hx + 0.5, top = hy + 41;
-    head(hx, hy, HEAD_BIG);
-    // three stacked trapezoids, widest on top
-    var ys = [top, top + 103, top + 172, top + 244];
-    var hw = [51.5, 43, 35.5, 29];
-    for (var i = 0; i < 3; i++) {
-      ctx.beginPath();
-      ctx.moveTo(cx - hw[i], ys[i]);
-      ctx.lineTo(cx + hw[i], ys[i]);
-      ctx.lineTo(cx + hw[i + 1], ys[i + 1]);
-      ctx.lineTo(cx - hw[i + 1], ys[i + 1]);
-      ctx.closePath();
-      ctx.stroke();
+    if (learnLink) {
+      learnLink.href = S.dark ? 'juggler-learn.html?dark=1' : 'juggler-learn.html';
     }
-    // legs run off the bottom of the frame
-    line([cx - 29, ys[3], cx - 29 - 0.41 * 150, ys[3] + 150]);
-    line([cx + 29, ys[3], cx + 29 + 0.41 * 150, ys[3] + 150]);
-    arms(hx, hy, [cx - 51.5, top], [cx + 51.5, top], a);
+    updateSwatches();
   }
 
-  // ── balls ─────────────────────────────────────────────────────
-
-  // Four orbits (2 orange, 1 red, 1 navy), each carrying five balls staggered
-  // one slot apart. Listed slot by slot so a lower ball count still keeps a
-  // balanced mix of colours.
-  var orbits = [];
-  ['orange', 'red', 'navy'].forEach(function (c) {
-    D[c].forEach(function (orbit) { orbits.push({ color: c, orbit: orbit }); });
-  });
-  var ballList = [];
-  for (var slot = 0; slot < NUM_SMALL; slot++) {
-    orbits.forEach(function (o) {
-      ballList.push({ color: o.color, orbit: o.orbit, offset: slot * PERIOD });
-    });
-  }
-  var TRAIL_STRIDE = (MAX_TRAIL + 1) * 2;
-  var trailBuf = new Float64Array(ballList.length * TRAIL_STRIDE);
-
-  // ── scene ─────────────────────────────────────────────────────
-
-  var tmp = [0, 0], tmp8 = new Array(8);
-
-  function render() {
-    var f = pos;
-    var theme = THEMES[S.dark];
-
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = theme.bg;
-    ctx.fillRect(0, 0, W, H);
-    ctx.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * offX, dpr * offY);
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = theme.ink;
-    ctx.lineWidth = S.line;
-
-    // big juggler
-    drawBig(D.bigHead[0], D.bigHead[1], sample(D.bigArms, PERIOD, f, tmp8));
-
-    // the five small jugglers share one looping track, evenly staggered
-    for (var j = 0; j < NUM_SMALL; j++) {
-      var fj = f + j * PERIOD;
-      var hp = sample(D.head, N, fj, tmp);
-      var hx = hp[0], hy = hp[1];
-      drawSmall(hx, hy, sample(D.arms, N, fj, tmp8));
-    }
-
-    var r = BALL_R * S.size;
-    var K = S.trail;
-    var i, b, base;
-
-    // trails first, so every ball sits on top of every trail
-    if (K > 0) {
-      ctx.lineCap = 'butt';
-      for (i = 0; i < S.balls; i++) {
-        b = ballList[i];
-        base = i * TRAIL_STRIDE;
-        for (j = 0; j <= K; j++) {
-          sample(b.orbit, N, f + b.offset - j, tmp);
-          trailBuf[base + 2 * j] = tmp[0];
-          trailBuf[base + 2 * j + 1] = tmp[1];
-        }
-        ctx.strokeStyle = ballColor[b.color];
-        for (j = 0; j < K; j++) {
-          var u = 1 - (j + 1) / (K + 1);   // 1 at the ball, fading to 0
-          ctx.globalAlpha = 0.6 * u;
-          ctx.lineWidth = 2 * r * (0.3 + 0.7 * u);
-          ctx.beginPath();
-          ctx.moveTo(trailBuf[base + 2 * j], trailBuf[base + 2 * j + 1]);
-          ctx.lineTo(trailBuf[base + 2 * j + 2], trailBuf[base + 2 * j + 3]);
-          ctx.stroke();
-        }
-      }
-      ctx.globalAlpha = 1;
-    }
-
-    for (i = 0; i < S.balls; i++) {
-      b = ballList[i];
-      sample(b.orbit, N, f + b.offset, tmp);
-      ctx.fillStyle = ballColor[b.color];
-      ctx.beginPath();
-      ctx.arc(tmp[0], tmp[1], r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  // ── controls ──────────────────────────────────────────────────
-
-  function $(id) { return document.getElementById(id); }
-
-  var FORMAT = {
-    speed: function (v) { return v.toFixed(2) + '\u00d7'; },
-    size: function (v) { return v.toFixed(2) + '\u00d7'; },
-    line: function (v) { return v.toFixed(2).replace(/\.?0+$/, ''); },
-    trail: function (v) { return v ? v + ' frames' : 'off'; },
-    balls: function (v) { return String(v); },
-    hue: function (v) { return v + '\u00b0'; }
-  };
-
-  var panel = $('panel'), toggle = $('panel-toggle');
-  var scrub = $('scrub'), scrubOut = $('scrub-out'), playBtn = $('play');
-  var scrubbing = false;
-
-  function showValue(k) {
-    $(k + '-out').textContent = FORMAT[k](S[k]);
-  }
+  // ── URL sync ──────────────────────────────────────────────────
 
   function syncURL() {
     var p = new URLSearchParams();
-    Object.keys(DEFAULTS).forEach(function (k) {
-      if (S[k] !== DEFAULTS[k]) p.set(k, INTEGER[k] ? S[k] : +S[k].toFixed(2));
+    if (scenes.length > 1 && scene.id !== scenes[0].id) {
+      p.set('scene', scene.id);
+    }
+    Object.keys(defaults).forEach(function (k) {
+      if (S[k] !== defaults[k]) {
+        p.set(k, integerKeys[k] ? S[k] : +Number(S[k]).toFixed(2));
+      }
     });
     if (pinnedFrame !== null) p.set('frame', pinnedFrame);
     var qs = p.toString();
     history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + location.hash);
   }
 
+  // ── transport ─────────────────────────────────────────────────
+
+  function updateScrubReadout() {
+    scrub.value = pos;
+    scrubOut.textContent = Math.round(pos / scene.duration * 100) + '%';
+  }
+
   function setPlaying(on) {
     playing = on;
     playBtn.textContent = on ? 'Pause' : 'Play';
-    if (on && pinnedFrame !== null) { pinnedFrame = null; syncURL(); }
+    if (on && pinnedFrame !== null) {
+      pinnedFrame = null;
+      syncURL();
+    }
   }
 
-  Object.keys(FORMAT).forEach(function (k) {
-    var el = $(k);
-    el.value = S[k];
-    showValue(k);
-    el.addEventListener('input', function () {
-      var v = parseFloat(el.value);
-      S[k] = INTEGER[k] ? Math.round(v) : v;
-      showValue(k);
-      if (k === 'hue') rebuildColors();
+  function syncReverseBtn() {
+    var on = !!S.reverse;
+    reverseBtn.setAttribute('aria-pressed', String(on));
+    reverseBtn.textContent = on ? 'Reverse \u25c0' : 'Reverse';
+  }
+
+  function stepFrame(delta) {
+    setPlaying(false);
+    pos = mod(pos + delta, scene.duration);
+    if (pinnedFrame !== null) {
+      pinnedFrame = null;
+      syncURL();
+    }
+    updateScrubReadout();
+  }
+
+  // ── control mounting ──────────────────────────────────────────
+
+  function mountControlGroup(container, schema, registerSwatch) {
+    container.innerHTML = '';
+    if (!schema || !schema.length) {
+      container.hidden = true;
+      return;
+    }
+    container.hidden = false;
+
+    schema.forEach(function (def) {
+      if (def.type === 'range') {
+        var row = document.createElement('div');
+        row.className = 'row';
+
+        var label = document.createElement('label');
+        label.htmlFor = 'ctrl-' + def.id;
+        label.textContent = def.label;
+
+        var out = document.createElement('output');
+        out.id = 'ctrl-' + def.id + '-out';
+
+        var input = document.createElement('input');
+        input.id = 'ctrl-' + def.id;
+        input.type = 'range';
+        input.min = def.min;
+        input.max = def.max;
+        input.step = def.step;
+
+        var update = function () {
+          input.value = S[def.id];
+          out.textContent = def.format(S[def.id]);
+        };
+        controlUpdaters[def.id] = update;
+        update();
+
+        input.addEventListener('input', function () {
+          var v = parseFloat(input.value);
+          S[def.id] = def.integer ? Math.round(v) : v;
+          out.textContent = def.format(S[def.id]);
+          if (def.id === 'hue') rebuildColors();
+          syncURL();
+        });
+
+        row.appendChild(label);
+        row.appendChild(out);
+        row.appendChild(input);
+        container.appendChild(row);
+      } else if (def.type === 'checkbox') {
+        var lbl = document.createElement('label');
+        lbl.className = 'check';
+
+        var cb = document.createElement('input');
+        cb.id = 'ctrl-' + def.id;
+        cb.type = 'checkbox';
+
+        var span = document.createElement('span');
+        span.textContent = def.label;
+
+        var updateCb = function () {
+          cb.checked = !!S[def.id];
+        };
+        controlUpdaters[def.id] = updateCb;
+        updateCb();
+
+        cb.addEventListener('change', function () {
+          S[def.id] = cb.checked ? 1 : 0;
+          if (def.id === 'dark') rebuildColors();
+          syncURL();
+        });
+
+        lbl.appendChild(cb);
+        lbl.appendChild(span);
+        container.appendChild(lbl);
+      } else if (def.type === 'select') {
+        var sRow = document.createElement('div');
+        sRow.className = 'row';
+
+        var sLabel = document.createElement('label');
+        sLabel.htmlFor = 'ctrl-' + def.id;
+        sLabel.textContent = def.label;
+
+        var sel = document.createElement('select');
+        sel.id = 'ctrl-' + def.id;
+        def.options.forEach(function (opt) {
+          var o = document.createElement('option');
+          o.value = opt.value;
+          o.textContent = opt.label;
+          sel.appendChild(o);
+        });
+
+        var updateSel = function () {
+          sel.value = S[def.id];
+        };
+        controlUpdaters[def.id] = updateSel;
+        updateSel();
+
+        sel.addEventListener('change', function () {
+          S[def.id] = sel.value;
+          syncURL();
+        });
+
+        sRow.appendChild(sLabel);
+        sRow.appendChild(sel);
+        container.appendChild(sRow);
+      } else if (def.type === 'toggles') {
+        var group = document.createElement('div');
+        group.className = 'toggles-block';
+
+        var heading = document.createElement('span');
+        heading.className = 'group-label';
+        heading.textContent = def.label;
+        group.appendChild(heading);
+
+        var wrap = document.createElement('div');
+        wrap.className = 'toggles';
+
+        def.items.forEach(function (item) {
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'pill';
+          btn.id = 'ctrl-' + item.id;
+
+          if (item.swatch) {
+            var dot = document.createElement('span');
+            dot.className = 'swatch';
+            dot.setAttribute('data-swatch', item.swatch);
+            registerSwatch(dot);
+            btn.appendChild(dot);
+          }
+          btn.appendChild(document.createTextNode(item.label));
+
+          var updatePill = function () {
+            btn.setAttribute('aria-pressed', String(!!S[item.id]));
+          };
+          controlUpdaters[item.id] = updatePill;
+          updatePill();
+
+          btn.addEventListener('click', function () {
+            S[item.id] = S[item.id] ? 0 : 1;
+            updatePill();
+            syncURL();
+          });
+
+          wrap.appendChild(btn);
+        });
+
+        group.appendChild(wrap);
+        container.appendChild(group);
+      }
+    });
+  }
+
+  function mountAllControls() {
+    controlUpdaters = {};
+    swatchEls = [];
+    var registerSwatch = function (el) { swatchEls.push(el); };
+
+    scrub.max = scene.duration;
+    scrub.step = scene.stepSize >= 1 ? 0.1 : scene.stepSize;
+
+    mountControlGroup(globalContainer, globalSchema, registerSwatch);
+    mountControlGroup(sceneContainer, scene.controls || [], registerSwatch);
+    syncReverseBtn();
+    rebuildColors();
+    updateScrubReadout();
+  }
+
+  // ── scene switcher ────────────────────────────────────────────
+
+  if (scenes.length > 1) {
+    scenes.forEach(function (sc) {
+      var o = document.createElement('option');
+      o.value = sc.id;
+      o.textContent = sc.title;
+      sceneSelect.appendChild(o);
+    });
+    sceneSelect.value = scene.id;
+    sceneRow.hidden = false;
+
+    sceneSelect.addEventListener('change', function () {
+      scene = findScene(sceneSelect.value);
+      frame = scene.createFrame();
+      pos = 0;
+      pinnedFrame = null;
+      initState(null, true);
+      mountAllControls();
       syncURL();
     });
-  });
+  }
 
-  var darkBox = $('dark');
-  darkBox.checked = !!S.dark;
-  darkBox.addEventListener('change', function () {
-    S.dark = darkBox.checked ? 1 : 0;
-    rebuildColors();
+  // ── static control events ─────────────────────────────────────
+
+  var scrubbing = false;
+
+  playBtn.addEventListener('click', function () { setPlaying(!playing); });
+
+  reverseBtn.addEventListener('click', function () {
+    S.reverse = S.reverse ? 0 : 1;
+    syncReverseBtn();
     syncURL();
   });
 
-  playBtn.addEventListener('click', function () { setPlaying(!playing); });
+  stepBackBtn.addEventListener('click', function (e) {
+    stepFrame(-(scene.stepSize || 1) * (e.shiftKey ? 5 : 1));
+  });
+
+  stepFwdBtn.addEventListener('click', function (e) {
+    stepFrame((scene.stepSize || 1) * (e.shiftKey ? 5 : 1));
+  });
 
   scrub.addEventListener('pointerdown', function () { scrubbing = true; });
   ['pointerup', 'pointercancel', 'blur'].forEach(function (ev) {
@@ -334,14 +447,18 @@
   });
   scrub.addEventListener('input', function () {
     pos = parseFloat(scrub.value);
-    if (pinnedFrame !== null) { pinnedFrame = null; syncURL(); }
+    scrubOut.textContent = Math.round(pos / scene.duration * 100) + '%';
+    if (pinnedFrame !== null) {
+      pinnedFrame = null;
+      syncURL();
+    }
   });
 
-  $('reset').addEventListener('click', function () {
-    Object.keys(DEFAULTS).forEach(function (k) { S[k] = DEFAULTS[k]; });
-    Object.keys(FORMAT).forEach(function (k) { $(k).value = S[k]; showValue(k); });
-    darkBox.checked = false;
+  resetBtn.addEventListener('click', function () {
+    Object.keys(defaults).forEach(function (k) { S[k] = defaults[k]; });
+    Object.keys(controlUpdaters).forEach(function (k) { controlUpdaters[k](); });
     pinnedFrame = null;
+    syncReverseBtn();
     rebuildColors();
     syncURL();
   });
@@ -350,6 +467,7 @@
     var open = panel.hidden;
     panel.hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
+    if (open) updateScrubReadout();
   });
 
   document.addEventListener('keydown', function (e) {
@@ -358,34 +476,48 @@
       toggle.setAttribute('aria-expanded', 'false');
       return;
     }
+
+    var tag = e.target && e.target.tagName;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      e.preventDefault();
+      var mult = e.shiftKey ? 5 : 1;
+      var step = (scene.stepSize || 1) * mult;
+      stepFrame(e.key === 'ArrowRight' ? step : -step);
+      return;
+    }
+
     if (e.code === 'Space' || e.key === ' ') {
       if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
-      var tag = e.target && e.target.tagName;
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'BUTTON' || tag === 'A') return;
       e.preventDefault();
       setPlaying(!playing);
     }
   });
 
-  setPlaying(playing);
-  rebuildColors();
+  window.addEventListener('resize', function () { renderer.resize(); });
 
-  // ── loop ──────────────────────────────────────────────────────
+  mountAllControls();
+  setPlaying(playing);
+
+  // ── animation loop ────────────────────────────────────────────
 
   var last = null;
 
-  function frame(now) {
+  function tick(now) {
     if (last !== null && playing) {
-      var dt = Math.min(now - last, 100);   // ignore long gaps (background tabs)
-      pos = mod(pos + (dt / 1000) * FPS * S.speed, N);
+      var dt = Math.min(now - last, 100);
+      var dir = S.reverse ? -1 : 1;
+      pos = mod(pos + dir * (dt / 1000) * scene.fps * S.speed, scene.duration);
     }
     last = now;
-    render();
+    scene.sample(pos, S, frame);
+    renderer.render(scene, frame, pos, S, palette);
     if (!panel.hidden && !scrubbing) {
-      scrub.value = pos;
-      scrubOut.textContent = Math.round(pos / N * 100) + '%';
+      updateScrubReadout();
     }
-    requestAnimationFrame(frame);
+    requestAnimationFrame(tick);
   }
-  requestAnimationFrame(frame);
+  requestAnimationFrame(tick);
 })();
