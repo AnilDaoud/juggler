@@ -35,11 +35,21 @@
   }
   button:hover, .btn:hover { border-color: var(--ink); }
 
-  #top-bar { position: fixed; top: 12px; right: 12px; display: flex; gap: 8px; align-items: center; }
+  #ui {
+    position: fixed; top: 12px; right: 12px;
+    max-width: calc(100vw - 24px); max-height: calc(100vh - 24px);
+    display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+    pointer-events: none;
+  }
+  #top-bar {
+    flex-shrink: 0; display: flex; flex-wrap: wrap; gap: 8px;
+    align-items: center; justify-content: flex-end;
+    pointer-events: auto;
+  }
   #panel {
-    position: fixed; top: 56px; right: 12px;
     width: min(290px, calc(100vw - 24px));
-    max-height: calc(100vh - 68px); overflow-y: auto;
+    min-height: 0; flex: 0 1 auto; overflow-y: auto;
+    pointer-events: auto;
     padding: 14px; background: var(--card);
     border: 1px solid var(--rule); border-radius: 8px;
     display: grid; gap: 12px;
@@ -59,11 +69,13 @@
 <body>
 <canvas id="canvas"></canvas>
 
-<div id="top-bar">
-  <a id="learn-link" class="btn" href="juggler-learn.html">Watch it learn</a>
-  <button id="panel-toggle" type="button" aria-expanded="false" aria-controls="panel">Controls</button>
-</div>
-<div id="panel" hidden>
+<div id="ui">
+  <div id="top-bar">
+    <a class="btn" href="https://github.com/AnilDaoud/juggler" target="_blank" rel="noopener noreferrer">GitHub</a>
+    <a id="learn-link" class="btn" href="juggler-learn.html">Watch it learn</a>
+    <button id="panel-toggle" type="button" aria-expanded="false" aria-controls="panel">Controls</button>
+  </div>
+  <div id="panel" hidden>
   <div class="buttons">
     <button id="play" type="button">Pause</button>
     <button id="reset" type="button">Reset</button>
@@ -98,6 +110,7 @@
     <input id="hue" type="range" min="0" max="360" step="1">
   </div>
   <label class="check"><input id="dark" type="checkbox"> Dark theme</label>
+  </div>
 </div>
 
 <script src="data.js?v=5"></script>
