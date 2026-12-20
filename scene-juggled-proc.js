@@ -15,8 +15,8 @@
   var HEAD_BIG = { rx: 25, ry: 31 };
   var BIG_SH_X = 52;
   var BIG_SH_Y = 41;
-  var BIG_ARM_L1 = 160;
-  var BIG_ARM_L2 = 160;
+  var BIG_ARM_L1 = 112;
+  var BIG_ARM_L2 = 112;
 
   var HEAD_SMALL = { rx: 21, ry: 27 };
   var SMALL_SH_X = 44;
@@ -143,8 +143,8 @@
     var h = Math.sqrt(Math.max(0, L1 * L1 - a * a));
     var mx = sx + a * nx;
     var my = sy + a * ny;
-    out[0] = mx + side * h * ny;
-    out[1] = my - side * h * nx;
+    out[0] = mx - side * h * ny;
+    out[1] = my + side * h * nx;
     return out;
   }
 
@@ -245,7 +245,7 @@
     var macroBps = clamp(1.0 + 0.27 * K, 1.6, 3.8);
     var macroDwell = 0.65;
 
-    var bigThrowX = isOddK ? 125 : 155;
+    var bigThrowX = isOddK ? 165 : 175;
     var bigAnchors = [
       { cx: -245, cy: 115, tx: -bigThrowX, ty: 135 }, // Left (hand 0)
       { cx: 245,  cy: 115, tx: bigThrowX,  ty: 135 }  // Right (hand 1)
@@ -361,7 +361,7 @@
 
     var pFrom = [0, 0];
     var pTo = [0, 0];
-    var baseThrowX = (B % 2 === 1) ? 34 : 52;
+    var baseThrowX = (B % 2 === 1) ? 62 : 76;
 
     for (j = 0; j < K; j++) {
       for (m = 0; m < M_LOOP; m++) {
@@ -419,23 +419,21 @@
           outY /= blOut;
         }
 
-        // Catch anchor (shoulder-relative polar): reach out/up purposefully to fetch ball
+        // Catch anchor (shoulder-relative polar): reach out/up purposefully while
+        // keeping the elbow naturally below the shoulder and outside the torso.
         var fx = inX * 0.85 + side * 0.35;
         var fy = inY * 0.85 - 0.08;
         var flen = Math.hypot(fx, fy) || 1;
-        var catchR = clamp(isPassIn ? 148 : 112, 82, 156);
-        var cAng = clamp(Math.atan2((fy / flen) * catchR, side * (fx / flen) * catchR), -0.45 * Math.PI, 0.55 * Math.PI);
+        var catchR = clamp(isPassIn ? 148 : 112, 104, 152);
+        var cAng = clamp(Math.atan2((fy / flen) * catchR, side * (fx / flen) * catchR), -0.35 * Math.PI, 0.20 * Math.PI);
 
-        // Throw anchor (shoulder-relative polar): lower/closer, pushing toward receiver
+        // Throw anchor (shoulder-relative polar): lower/outward, pushing toward receiver
         var throwBiasX = isPassOut ? 72 : 34;
         var throwBiasY = isPassOut ? 40 : 22;
         var rawTx = side * baseThrowX + outX * throwBiasX;
-        var rawTy = 112 + outY * throwBiasY;
-        var throwR = clamp(Math.hypot(rawTx - sx, rawTy - sy), 76, 146);
-        var tAng = clamp(Math.atan2(rawTy - sy, side * (rawTx - sx)), -0.05 * Math.PI, 0.55 * Math.PI);
-        // Keep dwell sweep compact (< 180 deg) so arms never swing the long way around
-        if (tAng - cAng > 0.80 * Math.PI) cAng = tAng - 0.80 * Math.PI;
-        if (cAng - tAng > 0.80 * Math.PI) cAng = tAng + 0.80 * Math.PI;
+        var rawTy = 104 + outY * throwBiasY;
+        var throwR = clamp(Math.hypot(rawTx - sx, rawTy - sy), 104, 148);
+        var tAng = clamp(Math.atan2(rawTy - sy, side * (rawTx - sx)), -0.05 * Math.PI, 0.20 * Math.PI);
 
         var cx = sx + side * catchR * Math.cos(cAng);
         var cy = sy + catchR * Math.sin(cAng);
