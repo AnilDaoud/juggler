@@ -12,12 +12,12 @@ Two zero-dependency HTML5 Canvas juggling projects in plain JavaScript:
 
 ## Juggler Juggling Jugglers
 
-Files: [`index.html`](index.html), [`juggler.js`](juggler.js), [`renderer.js`](renderer.js), [`scene-juggled.js`](scene-juggled.js), [`scene-siteswap.js`](scene-siteswap.js), [`data.js`](data.js)
+Files: [`index.html`](index.html), [`juggler.js`](juggler.js), [`renderer.js`](renderer.js), [`scene-juggled.js`](scene-juggled.js), [`scene-juggled-proc.js`](scene-juggled-proc.js), [`scene-siteswap.js`](scene-siteswap.js), [`data.js`](data.js)
 
 An interactive HTML5 Canvas recreation of one large juggler juggling 5 smaller jugglers who share a looping track while juggling 20 balls across 4 orbits (2 orange, 1 red, 1 navy).
 
 - Structured around a reusable Canvas renderer ([`renderer.js`](renderer.js)), a schema-driven player ([`juggler.js`](juggler.js)), and a scene registry so additional animations can plug into the same UI and rendering pipeline.
-- Includes a top-bar **Animation** switcher toggling between **Juggled jugglers** and the procedural 2D **Siteswap** animator.
+- Includes a top-bar **Animation** switcher toggling between **Juggled jugglers**, **Juggled jugglers (procedural)** (adjustable small juggler count, balls per juggler, and passing pattern computed live with parabolic physics and arm IK), and the procedural 2D **Siteswap** animator.
 - Smoothly interpolates keyframed tracks from [`data.js`](data.js) with Catmull-Rom splines over a 270-frame cycle (54-frame stagger between small jugglers).
 - Scales cleanly to any viewport and device pixel ratio.
 - Includes a top-right **Watch it learn** link to [`juggler-learn.html`](juggler-learn.html) that carries over the current theme.
@@ -71,6 +71,7 @@ There are no dependencies or build steps.
 | [`juggler.js`](juggler.js) | Scene-agnostic player shell, schema-driven controls, transport, theme, and URL sync |
 | [`renderer.js`](renderer.js) | Canvas renderer, scene registry, color helpers, guide paths, trails, and camera transforms |
 | [`scene-juggled.js`](scene-juggled.js) | "Juggled jugglers" scene definition, spline sampling, layer/spotlight/follow-cam logic |
+| [`scene-juggled-proc.js`](scene-juggled-proc.js) | Procedural "Juggled jugglers" scene with configurable juggler/ball counts, passing patterns, parabolic arcs, and arm IK |
 | [`scene-siteswap.js`](scene-siteswap.js) | 2D siteswap parser, orbit compiler, parabolic physics, hand splines, and arm IK |
 | [`data.js`](data.js) | Extracted looping tracks for the big juggler, small jugglers, and 4 ball orbits |
 | [`favicon.ico`](favicon.ico) | Multi-size site icon (16×16, 32×32, 48×48) |
