@@ -21,11 +21,11 @@
   var reverseBtn = $('reverse');
   var scrub = $('scrub');
   var scrubOut = $('scrub-out');
-  var sceneRow = $('scene-row');
   var sceneSelect = $('scene');
   var globalContainer = $('global-controls');
   var sceneContainer = $('scene-controls');
   var learnLink = $('learn-link');
+  var hudEl = $('hud');
 
   // ── schema helpers ────────────────────────────────────────────
 
@@ -74,7 +74,7 @@
         for (var j = 0; j < item.items.length; j++) {
           fn(item.items[j], 'toggle');
         }
-      } else {
+      } else if (item.type !== 'presets') {
         fn(item, item.type);
       }
     }
@@ -92,13 +92,16 @@
   var params = new URLSearchParams(location.search);
   var scene = findScene(params.get('scene'));
   var globalSchema = getGlobalSchema(scene);
-  var frame = scene.createFrame();
+  var frame = null;
   var palette = {};
   var S = {};
   var defaults = {};
   var integerKeys = {};
   var controlUpdaters = {};
+  var noteEls = {};
   var swatchEls = [];
+  var presetSyncers = [];
+  var lastMaxBalls = scene.maxBalls;
 
   function parseControlValue(def, kind, raw) {
     if (kind === 'select') {
@@ -108,6 +111,9 @@
         }
       }
       return def.default;
+    }
+    if (kind === 'text') {
+      return raw !== null ? raw : def.default;
     }
     var v = parseFloat(raw);
     if (!isFinite(v)) return def.default;
@@ -120,6 +126,20 @@
 
   function initState(sourceParams, keepGlobals) {
     var prev = S;
+    var prevMax = lastMaxBalls;
+    var hadBallsAtMax = keepGlobals && prev.balls === prevMax;
+
+    // Configure scene first so its maxBalls/duration are accurate before
+    // clamping global controls like `balls`.
+    var sceneSchema = scene.controls || [];
+    var nextSceneVals = {};
+    iterControls(sceneSchema, function (def, kind) {
+      nextSceneVals[def.id] = parseControlValue(def, kind, sourceParams ? sourceParams.get(def.id) : null);
+    });
+    if (scene.configure) {
+      scene.configure(nextSceneVals);
+    }
+
     globalSchema = getGlobalSchema(scene);
     S = {};
     defaults = {};
@@ -129,7 +149,11 @@
       defaults[def.id] = def.default;
       if (def.integer || kind === 'checkbox' || kind === 'toggle') integerKeys[def.id] = true;
       if (keepGlobals && prev[def.id] !== undefined) {
-        S[def.id] = parseControlValue(def, kind, String(prev[def.id]));
+        if (def.id === 'balls' && hadBallsAtMax) {
+          S[def.id] = scene.maxBalls;
+        } else {
+          S[def.id] = parseControlValue(def, kind, String(prev[def.id]));
+        }
       } else {
         S[def.id] = parseControlValue(def, kind, sourceParams ? sourceParams.get(def.id) : null);
       }
@@ -141,12 +165,14 @@
       ? (prev.reverse ? 1 : 0)
       : parseControlValue({ default: 0 }, 'checkbox', sourceParams ? sourceParams.get('reverse') : null);
 
-    var sceneSchema = scene.controls || [];
     iterControls(sceneSchema, function (def, kind) {
       defaults[def.id] = def.default;
       if (def.integer || kind === 'checkbox' || kind === 'toggle') integerKeys[def.id] = true;
-      S[def.id] = parseControlValue(def, kind, sourceParams ? sourceParams.get(def.id) : null);
+      S[def.id] = nextSceneVals[def.id];
     });
+
+    lastMaxBalls = scene.maxBalls;
+    frame = scene.createFrame();
   }
 
   initState(params, false);
@@ -198,7 +224,73 @@
     history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + location.hash);
   }
 
-  // ── transport ─────────────────────────────────────────────────
+  // ── HUD (beat ribbon) ─────────────────────────────────────────
+
+  var lastHudKey = '';
+  var lastHudActive = -1;
+  var lastHudCaption = '';
+  var hudTokenEls = [];
+  var hudCaptionEl = null;
+
+  function resetHudCache() {
+    lastHudKey = '';
+    lastHudActive = -1;
+    lastHudCaption = '';
+    hudTokenEls = [];
+    hudCaptionEl = null;
+  }
+
+  function updateHud() {
+    if (!hudEl || !scene.getHudState) {
+      if (hudEl) hudEl.hidden = true;
+      return;
+    }
+    var h = scene.getHudState(pos, S);
+    if (!h) {
+      hudEl.hidden = true;
+      return;
+    }
+    hudEl.hidden = false;
+
+    if (h.key !== lastHudKey) {
+      lastHudKey = h.key;
+      lastHudActive = -1;
+      lastHudCaption = '';
+      hudEl.innerHTML = '';
+
+      var row = document.createElement('div');
+      row.className = 'hud-tokens';
+      hudTokenEls = h.tokens.map(function (tok) {
+        var span = document.createElement('span');
+        span.className = 'hud-tok';
+        span.textContent = tok;
+        row.appendChild(span);
+        return span;
+      });
+      hudEl.appendChild(row);
+
+      hudCaptionEl = document.createElement('div');
+      hudCaptionEl.className = 'hud-cap';
+      hudEl.appendChild(hudCaptionEl);
+    }
+
+    if (h.activeIndex !== lastHudActive) {
+      if (lastHudActive >= 0 && hudTokenEls[lastHudActive]) {
+        hudTokenEls[lastHudActive].classList.remove('active');
+      }
+      if (h.activeIndex >= 0 && hudTokenEls[h.activeIndex]) {
+        hudTokenEls[h.activeIndex].classList.add('active');
+      }
+      lastHudActive = h.activeIndex;
+    }
+
+    if (h.caption !== lastHudCaption && hudCaptionEl) {
+      hudCaptionEl.textContent = h.caption;
+      lastHudCaption = h.caption;
+    }
+  }
+
+  // ── transport & dynamic scene config ──────────────────────────
 
   function updateScrubReadout() {
     scrub.value = pos;
@@ -228,6 +320,51 @@
       syncURL();
     }
     updateScrubReadout();
+    updateHud();
+  }
+
+  function setValidationNote(id, message) {
+    var el = noteEls[id];
+    if (!el) return;
+    el.textContent = message || '';
+    el.hidden = !message;
+  }
+
+  function syncPresets() {
+    for (var i = 0; i < presetSyncers.length; i++) {
+      presetSyncers[i]();
+    }
+  }
+
+  function applySceneConfig() {
+    if (!scene.configure) return;
+    var res = scene.configure(S) || {};
+    setValidationNote('pattern', res.error || '');
+
+    if (res.rebuilt) {
+      var prevMax = lastMaxBalls;
+      if (S.balls === prevMax || S.balls > scene.maxBalls) {
+        S.balls = scene.maxBalls;
+      }
+      lastMaxBalls = scene.maxBalls;
+      defaults.balls = scene.maxBalls;
+
+      var ballsInput = $('ctrl-balls');
+      if (ballsInput) {
+        ballsInput.max = scene.maxBalls;
+      }
+      if (controlUpdaters.balls) controlUpdaters.balls();
+
+      scrub.max = scene.duration;
+      var stepVal = scene.stepSize || 1;
+      scrub.step = stepVal >= 1 ? 0.1 : stepVal;
+
+      frame = scene.createFrame();
+      pos = mod(pos, scene.duration);
+      updateScrubReadout();
+      resetHudCache();
+      updateHud();
+    }
   }
 
   // ── control mounting ──────────────────────────────────────────
@@ -271,6 +408,9 @@
           S[def.id] = def.integer ? Math.round(v) : v;
           out.textContent = def.format(S[def.id]);
           if (def.id === 'hue') rebuildColors();
+          if (scene.configure && container === sceneContainer) {
+            applySceneConfig();
+          }
           syncURL();
         });
 
@@ -278,6 +418,43 @@
         row.appendChild(out);
         row.appendChild(input);
         container.appendChild(row);
+      } else if (def.type === 'text') {
+        var tRow = document.createElement('div');
+        tRow.className = 'row';
+
+        var tLabel = document.createElement('label');
+        tLabel.htmlFor = 'ctrl-' + def.id;
+        tLabel.textContent = def.label;
+
+        var tInput = document.createElement('input');
+        tInput.id = 'ctrl-' + def.id;
+        tInput.type = 'text';
+        tInput.autocomplete = 'off';
+        tInput.spellcheck = false;
+        if (def.placeholder) tInput.placeholder = def.placeholder;
+
+        var note = document.createElement('div');
+        note.className = 'ctrl-note';
+        note.hidden = true;
+        noteEls[def.id] = note;
+
+        var updateText = function () {
+          tInput.value = S[def.id];
+        };
+        controlUpdaters[def.id] = updateText;
+        updateText();
+
+        tInput.addEventListener('input', function () {
+          S[def.id] = tInput.value;
+          syncPresets();
+          applySceneConfig();
+          syncURL();
+        });
+
+        tRow.appendChild(tLabel);
+        tRow.appendChild(tInput);
+        tRow.appendChild(note);
+        container.appendChild(tRow);
       } else if (def.type === 'checkbox') {
         var lbl = document.createElement('label');
         lbl.className = 'check';
@@ -329,17 +506,83 @@
 
         sel.addEventListener('change', function () {
           S[def.id] = sel.value;
+          syncPresets();
+          if (scene.configure && container === sceneContainer) {
+            applySceneConfig();
+          }
           syncURL();
         });
 
         sRow.appendChild(sLabel);
         sRow.appendChild(sel);
         container.appendChild(sRow);
+      } else if (def.type === 'presets') {
+        var pRow = document.createElement('div');
+        pRow.className = 'row';
+
+        var pLabel = document.createElement('label');
+        pLabel.htmlFor = 'ctrl-' + def.id;
+        pLabel.textContent = def.label;
+
+        var pSel = document.createElement('select');
+        pSel.id = 'ctrl-' + def.id;
+        def.options.forEach(function (opt) {
+          var o = document.createElement('option');
+          o.value = opt.value;
+          o.textContent = opt.label;
+          pSel.appendChild(o);
+        });
+
+        var matchPreset = function () {
+          var matched = 'custom';
+          for (var i = 0; i < def.options.length; i++) {
+            var opt = def.options[i];
+            if (!opt.values) continue;
+            var ok = true;
+            var keys = Object.keys(opt.values);
+            for (var k = 0; k < keys.length; k++) {
+              var key = keys[k];
+              var a = String(S[key] != null ? S[key] : '').replace(/\s+/g, '').toLowerCase();
+              var b = String(opt.values[key]).replace(/\s+/g, '').toLowerCase();
+              if (a !== b) { ok = false; break; }
+            }
+            if (ok) { matched = opt.value; break; }
+          }
+          pSel.value = matched;
+        };
+        presetSyncers.push(matchPreset);
+        matchPreset();
+
+        pSel.addEventListener('change', function () {
+          var picked = null;
+          for (var i = 0; i < def.options.length; i++) {
+            if (def.options[i].value === pSel.value) {
+              picked = def.options[i];
+              break;
+            }
+          }
+          if (!picked || !picked.values) return;
+          Object.keys(picked.values).forEach(function (k) {
+            S[k] = picked.values[k];
+            if (controlUpdaters[k]) controlUpdaters[k]();
+          });
+          applySceneConfig();
+          syncURL();
+        });
+
+        pRow.appendChild(pLabel);
+        pRow.appendChild(pSel);
+        container.appendChild(pRow);
       } else if (def.type === 'toggles') {
         var group = document.createElement('div');
         group.className = 'toggles-block';
+        group.setAttribute('role', 'group');
+
+        var headingId = 'grp-' + def.items[0].id;
+        group.setAttribute('aria-labelledby', headingId);
 
         var heading = document.createElement('span');
+        heading.id = headingId;
         heading.className = 'group-label';
         heading.textContent = def.label;
         group.appendChild(heading);
@@ -385,20 +628,38 @@
 
   function mountAllControls() {
     controlUpdaters = {};
+    noteEls = {};
     swatchEls = [];
+    presetSyncers = [];
     var registerSwatch = function (el) { swatchEls.push(el); };
 
     scrub.max = scene.duration;
-    scrub.step = scene.stepSize >= 1 ? 0.1 : scene.stepSize;
+    var stepVal = scene.stepSize || 1;
+    scrub.step = stepVal >= 1 ? 0.1 : stepVal;
 
     mountControlGroup(globalContainer, globalSchema, registerSwatch);
     mountControlGroup(sceneContainer, scene.controls || [], registerSwatch);
+
+    if (scene.configure) {
+      var res = scene.configure(S) || {};
+      setValidationNote('pattern', res.error || '');
+    }
+
+    syncPresets();
     syncReverseBtn();
     rebuildColors();
     updateScrubReadout();
+    resetHudCache();
+    updateHud();
   }
 
   // ── scene switcher ────────────────────────────────────────────
+
+  function setPanelOpen(open) {
+    panel.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+    if (open) updateScrubReadout();
+  }
 
   if (scenes.length > 1) {
     scenes.forEach(function (sc) {
@@ -408,15 +669,17 @@
       sceneSelect.appendChild(o);
     });
     sceneSelect.value = scene.id;
-    sceneRow.hidden = false;
+    sceneSelect.hidden = false;
 
     sceneSelect.addEventListener('change', function () {
       scene = findScene(sceneSelect.value);
-      frame = scene.createFrame();
       pos = 0;
       pinnedFrame = null;
       initState(null, true);
       mountAllControls();
+      if (scene.openPanelOnSelect && panel.hidden) {
+        setPanelOpen(true);
+      }
       syncURL();
     });
   }
@@ -448,6 +711,7 @@
   scrub.addEventListener('input', function () {
     pos = parseFloat(scrub.value);
     scrubOut.textContent = Math.round(pos / scene.duration * 100) + '%';
+    updateHud();
     if (pinnedFrame !== null) {
       pinnedFrame = null;
       syncURL();
@@ -456,7 +720,9 @@
 
   resetBtn.addEventListener('click', function () {
     Object.keys(defaults).forEach(function (k) { S[k] = defaults[k]; });
+    applySceneConfig();
     Object.keys(controlUpdaters).forEach(function (k) { controlUpdaters[k](); });
+    syncPresets();
     pinnedFrame = null;
     syncReverseBtn();
     rebuildColors();
@@ -464,16 +730,12 @@
   });
 
   toggle.addEventListener('click', function () {
-    var open = panel.hidden;
-    panel.hidden = !open;
-    toggle.setAttribute('aria-expanded', String(open));
-    if (open) updateScrubReadout();
+    setPanelOpen(panel.hidden);
   });
 
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' && !panel.hidden) {
-      panel.hidden = true;
-      toggle.setAttribute('aria-expanded', 'false');
+      setPanelOpen(false);
       return;
     }
 
@@ -514,6 +776,7 @@
     last = now;
     scene.sample(pos, S, frame);
     renderer.render(scene, frame, pos, S, palette);
+    updateHud();
     if (!panel.hidden && !scrubbing) {
       updateScrubReadout();
     }

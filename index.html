@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Juggler juggling jugglers juggling jugglers</title>
+<link rel="icon" href="favicon.ico">
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   :root {
@@ -36,8 +37,44 @@
     text-decoration: none; display: inline-flex; align-items: center; justify-content: center;
   }
   button:hover, select:hover, .btn:hover { border-color: var(--ink); }
+  select[hidden] { display: none; }
   button[aria-pressed="true"] {
     background: var(--ink); color: var(--bg); border-color: var(--ink);
+  }
+
+  #hud {
+    position: fixed; top: 12px; left: 12px;
+    max-width: calc(100vw - 340px);
+    padding: 8px 10px;
+    background: var(--card);
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    pointer-events: none;
+    display: grid; gap: 4px;
+  }
+  #hud[hidden] { display: none; }
+  .hud-tokens {
+    display: flex; flex-wrap: wrap; gap: 4px; align-items: center;
+    font: 600 15px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+  .hud-tok {
+    padding: 4px 7px;
+    border-radius: 5px;
+    border: 1px solid var(--rule);
+    color: var(--muted);
+  }
+  .hud-tok.active {
+    background: var(--ink);
+    color: var(--bg);
+    border-color: var(--ink);
+  }
+  .hud-cap {
+    color: var(--muted);
+    font-size: 12px;
+  }
+  @media (max-width: 720px) {
+    #hud { top: auto; bottom: 12px; max-width: calc(100vw - 24px); }
   }
 
   #ui {
@@ -65,7 +102,7 @@
   .transport button { padding: 0 6px; font-size: 13px; min-height: 32px; }
   .control-group { display: grid; gap: 10px; }
   .control-group[hidden] { display: none; }
-  #scene-controls {
+  #global-controls {
     padding-top: 10px;
     border-top: 1px solid var(--rule);
   }
@@ -75,6 +112,21 @@
   }
   .row[hidden] { display: none; }
   .row input[type="range"] { grid-column: 1 / -1; width: 100%; height: 28px; accent-color: var(--ink); }
+  .row input[type="text"] {
+    grid-column: 1 / -1; width: 100%; margin-top: 2px; min-height: 34px; padding: 0 10px;
+    font: 600 14px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--ink); background: var(--card);
+    border: 1px solid var(--rule); border-radius: 6px;
+  }
+  .row input[type="text"]:focus { outline: none; border-color: var(--ink); }
+  .ctrl-note {
+    grid-column: 1 / -1;
+    margin-top: 2px;
+    font-size: 12px;
+    color: #b90e21;
+  }
+  html[data-theme="dark"] .ctrl-note { color: #ff7b89; }
+  .ctrl-note[hidden] { display: none; }
   .row select { grid-column: 1 / -1; width: 100%; margin-top: 2px; min-height: 34px; padding: 0 8px; }
   .row output { color: var(--muted); font-variant-numeric: tabular-nums; }
   .check { display: flex; gap: 8px; align-items: center; min-height: 26px; cursor: pointer; }
@@ -99,11 +151,13 @@
 </head>
 <body>
 <canvas id="canvas"></canvas>
+<div id="hud" hidden></div>
 
 <div id="ui">
   <div id="top-bar">
     <a class="btn" href="https://github.com/AnilDaoud/juggler" target="_blank" rel="noopener noreferrer">GitHub</a>
     <a id="learn-link" class="btn" href="juggler-learn.html">Watch it learn</a>
+    <select id="scene" aria-label="Animation" hidden></select>
     <button id="panel-toggle" type="button" aria-expanded="false" aria-controls="panel">Controls</button>
   </div>
   <div id="panel" hidden>
@@ -120,18 +174,15 @@
       <label for="scrub">Loop position</label><output id="scrub-out"></output>
       <input id="scrub" type="range" min="0" max="270" step="0.1" value="0">
     </div>
-    <div class="row" id="scene-row" hidden>
-      <label for="scene">Animation</label>
-      <select id="scene"></select>
-    </div>
-    <div id="global-controls" class="control-group"></div>
     <div id="scene-controls" class="control-group"></div>
+    <div id="global-controls" class="control-group"></div>
   </div>
 </div>
 
 <script src="data.js?v=6"></script>
 <script src="renderer.js?v=6"></script>
 <script src="scene-juggled.js?v=6"></script>
+<script src="scene-siteswap.js?v=6"></script>
 <script src="juggler.js?v=6"></script>
 </body>
 </html>

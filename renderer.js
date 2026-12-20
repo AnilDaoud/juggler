@@ -162,11 +162,12 @@
     }
   };
 
-  Renderer.prototype._drawTrailsPass = function (scene, balls, count, t, state, palette, r, K, dir, fullOnly) {
+  Renderer.prototype._drawTrailsPass = function (scene, balls, count, t, state, palette, r, K, dir, trailStep, fullOnly) {
     var ctx = this.ctx;
     var buf = this._trailBuf;
     var stride = this._trailStride;
     var tmp = this._tmp;
+    var BANDS = 6;
 
     for (var i = 0; i < count; i++) {
       var b = balls[i];
@@ -175,19 +176,22 @@
 
       var base = i * stride;
       for (var j = 0; j <= K; j++) {
-        scene.sampleBall(b.index, t - dir * j, state, tmp);
+        scene.sampleBall(b.index, t - dir * j * trailStep, state, tmp);
         buf[base + 2 * j] = tmp[0];
         buf[base + 2 * j + 1] = tmp[1];
       }
 
       ctx.strokeStyle = palette[b.color] || b.color;
-      for (var j = 0; j < K; j++) {
-        var u = 1 - (j + 1) / (K + 1);
-        ctx.globalAlpha = 0.6 * u * b.alpha;
-        ctx.lineWidth = 2 * r * (0.3 + 0.7 * u);
+      ctx.globalAlpha = 0.14 * b.alpha;
+      for (var band = 0; band < BANDS; band++) {
+        var len = Math.max(1, Math.round(K * (1 - band / BANDS)));
+        var frac = (band + 1) / BANDS;
+        ctx.lineWidth = 2 * r * (0.35 + 0.65 * frac);
         ctx.beginPath();
-        ctx.moveTo(buf[base + 2 * j], buf[base + 2 * j + 1]);
-        ctx.lineTo(buf[base + 2 * j + 2], buf[base + 2 * j + 3]);
+        ctx.moveTo(buf[base], buf[base + 1]);
+        for (var s = 1; s <= len; s++) {
+          ctx.lineTo(buf[base + 2 * s], buf[base + 2 * s + 1]);
+        }
         ctx.stroke();
       }
     }
@@ -253,9 +257,10 @@
     if (K > 0 && count > 0) {
       this._ensureTrailBuf(balls.length);
       var dir = state.reverse ? -1 : 1;
-      ctx.lineCap = 'butt';
-      this._drawTrailsPass(scene, balls, count, t, state, palette, r, K, dir, false);
-      this._drawTrailsPass(scene, balls, count, t, state, palette, r, K, dir, true);
+      var trailStep = scene.trailStep || (scene.fps / 60);
+      ctx.lineCap = 'round';
+      this._drawTrailsPass(scene, balls, count, t, state, palette, r, K, dir, trailStep, false);
+      this._drawTrailsPass(scene, balls, count, t, state, palette, r, K, dir, trailStep, true);
       ctx.globalAlpha = 1;
     }
 
