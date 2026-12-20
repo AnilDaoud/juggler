@@ -658,6 +658,7 @@
   function setPanelOpen(open) {
     panel.hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
+    toggle.textContent = open ? 'Hide controls' : 'Show controls';
     if (open) updateScrubReadout();
   }
 
@@ -677,9 +678,6 @@
       pinnedFrame = null;
       initState(null, true);
       mountAllControls();
-      if (scene.openPanelOnSelect && panel.hidden) {
-        setPanelOpen(true);
-      }
       syncURL();
     });
   }

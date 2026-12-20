@@ -832,7 +832,6 @@
   var scene = {
     id: 'siteswap',
     title: 'Siteswap',
-    openPanelOnSelect: true,
     duration: current.fullLoopBeats,
     fps: current.baseBps,
     trailStep: current.baseBps / 60,
