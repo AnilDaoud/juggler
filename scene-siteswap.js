@@ -51,7 +51,15 @@
     { label: '5 — Cascade', pattern: '5', style: 'cascade' },
     { label: '744', pattern: '744', style: 'cascade' },
     { label: '5551', pattern: '5551', style: 'cascade' },
-    { label: '7 — Cascade', pattern: '7', style: 'cascade' }
+    { label: '6 — Fountain', pattern: '6', style: 'columns' },
+    { label: '7 — Cascade', pattern: '7', style: 'cascade' },
+    { label: '8 — Fountain', pattern: '8', style: 'columns' },
+    { label: '9 — Cascade', pattern: '9', style: 'cascade' },
+    { label: '(a,a) — 10-ball sync', pattern: '(a,a)', style: 'columns' },
+    { label: 'b — 11-ball cascade', pattern: 'b', style: 'cascade' },
+    { label: 'c — 12-ball fountain', pattern: 'c', style: 'columns' },
+    { label: 'f — 15-ball cascade', pattern: 'f', style: 'cascade' },
+    { label: 'k — 20-ball fountain', pattern: 'k', style: 'columns' }
   ];
 
   // ── math helpers ──────────────────────────────────────────────
@@ -648,10 +656,21 @@
       });
     }
 
-    // Natural throw rate (beats per second)
-    var baseBps = clamp(2.4 + 0.42 * parsed.numBalls, 2.8, 5.8);
+    // Natural throw rate (beats per second), driven by throw heights rather than
+    // raw ball count so multiplex patterns don't spin up artificially while tall
+    // numbers-juggling patterns (9–20+ balls) stay brisk and cleanly framed.
+    var sumHeight = 0;
+    var maxHeight = 0;
+    for (i = 0; i < events.length; i++) {
+      var eh = events[i].height;
+      sumHeight += eh;
+      if (eh > maxHeight) maxHeight = eh;
+    }
+    var avgHeight = events.length ? (sumHeight / events.length) : parsed.numBalls;
+    var tempoDrive = 0.7 * avgHeight + 0.3 * maxHeight;
+    var baseBps = clamp(2.05 + 0.58 * Math.pow(tempoDrive, 0.88), 2.8, 10.5);
     if (parsed.sync) {
-      baseBps = clamp(baseBps * 1.05, 3.0, 5.8);
+      baseBps = clamp(baseBps * 1.05, 3.0, 10.5);
     }
 
     // Build ball instances staggered by cycleBeats along each orbit.
@@ -852,7 +871,7 @@
         type: 'text',
         id: 'pattern',
         label: 'Siteswap pattern',
-        placeholder: 'e.g. 531, (4,2x)*, [32]3',
+        placeholder: 'e.g. 531, b, (4,2x)*, [32]3',
         default: '3'
       },
       {
