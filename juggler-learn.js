@@ -22,12 +22,14 @@
   var HAND_K = 14;             // how quickly a hand follows its target velocity
   var CATCH_R = 40;
   var DWELL = 0.12;            // a caught ball is held this long, then thrown
-  var THROW_V = 960;           // upward speed of a throw
-  var THROW_T = 2 * THROW_V / G;  // rough airtime of a throw, used to aim it across
+  var THROW_VX_MAX = 450;      // max horizontal throw velocity from net
+  var THROW_VY_MIN = 550;      // softest upward throw speed
+  var THROW_VY_MAX = 1250;     // highest upward throw speed
   var MAX_BALLS = 3;
   var EPISODE = 10;            // seconds per training run
 
-  var LAYERS = [28, 10, 10, 4];
+  var LAYERS = [28, 12, 10, 8];
+  var N_OUT = LAYERS[LAYERS.length - 1];
   var N_PARAMS = 0;
   for (var li = 0; li < LAYERS.length - 1; li++) {
     N_PARAMS += LAYERS[li] * LAYERS[li + 1] + LAYERS[li + 1];
@@ -178,8 +180,8 @@
         hd = s.hands[b.held];
         b.x = hd.x; b.y = hd.y; b.vx = hd.vx; b.vy = hd.vy;
         if (hd.hold >= DWELL) {
-          b.vx = clamp((HOME[1 - b.held][0] - hd.x) / THROW_T + 0.2 * hd.vx, -700, 700);
-          b.vy = -THROW_V + 0.25 * hd.vy;
+          b.vx = clamp(out[4 + 2 * b.held] * THROW_VX_MAX + 0.15 * hd.vx, -700, 700);
+          b.vy = -(THROW_VY_MIN + (out[5 + 2 * b.held] + 1) * 0.5 * (THROW_VY_MAX - THROW_VY_MIN)) + 0.15 * hd.vy;
           b.lastHand = b.held;
           hd.ball = -1; hd.hold = 0; b.held = -1;
         }
@@ -216,12 +218,12 @@
     }
   }
 
-  var outBuf = new Float64Array(4);
+  var outBuf = new Float64Array(N_OUT);
 
   function tick(s, w, acts) {
     observe(s, acts[0]);
     forward(w, acts);
-    for (var k = 0; k < 4; k++) outBuf[k] = acts[LAYERS.length - 1][k];
+    for (var k = 0; k < N_OUT; k++) outBuf[k] = acts[LAYERS.length - 1][k];
     for (var n = 0; n < TICK_STEPS && !s.over; n++) {
       physics(s, outBuf);
       s.t += DT;
@@ -376,20 +378,114 @@
     return c;
   };
 
+  function makeSnapshot(tr, prevHistLen, fullHistory, resetSim) {
+    var ch = tr.champion ? {
+      w: tr.champion.w, fit: tr.champion.fit, alt: tr.champion.alt,
+      seconds: tr.champion.seconds, gen: tr.champion.gen, level: tr.champion.level,
+      val: tr.champion.val, valLevel: tr.champion.valLevel
+    } : null;
+    var snap = {
+      type: 'state',
+      seed: tr.seed,
+      gen: tr.gen,
+      level: tr.level(),
+      autoLevel: tr.autoLevel,
+      mode: tr.mode,
+      mastered: tr.mastered,
+      levelUps: tr.levelUps.slice(),
+      champion: ch,
+      fallbackW: ch ? null : tr.pop[0].w,
+      resetSim: !!resetSim
+    };
+    if (fullHistory) snap.history = tr.history.slice();
+    else if (tr.history.length > prevHistLen) snap.historyDelta = tr.history.slice(prevHistLen);
+    return snap;
+  }
+
   var core = {
     LAYERS: LAYERS, N_PARAMS: N_PARAMS, Trainer: Trainer, runEpisode: runEpisode,
     makeSim: makeSim, tick: tick, makeActs: makeActs, fitness: fitness,
     forward: forward, EPISODE: EPISODE
   };
 
-  if (typeof document === 'undefined') {
+  if (typeof module !== 'undefined' && module.exports) {
     module.exports = core;
+    return;
+  }
+
+  // ═══════════════════════════════════════════════════════════════
+  //  WORKER
+  //  Runs training off the main thread so the animation stays smooth.
+  // ═══════════════════════════════════════════════════════════════
+
+  if (typeof document === 'undefined' && typeof self !== 'undefined' && typeof self.postMessage === 'function') {
+    var wTrainer = null, wRunning = true, wSpeed = 100, wTimer = null;
+
+    function clearTimer() {
+      if (wTimer !== null) { clearTimeout(wTimer); wTimer = null; }
+    }
+
+    function schedule(delay) {
+      clearTimer();
+      if (!wRunning || wSpeed <= 0 || !wTrainer) return;
+      wTimer = setTimeout(runSlice, delay);
+    }
+
+    function runSlice() {
+      wTimer = null;
+      if (!wRunning || wSpeed <= 0 || !wTrainer) return;
+      var t0 = performance.now();
+      var prevHistLen = wTrainer.history.length;
+      wTrainer.work(25);
+      var elapsed = performance.now() - t0;
+      if (wTrainer.history.length > prevHistLen) {
+        self.postMessage(makeSnapshot(wTrainer, prevHistLen, false, false));
+      }
+      var delay = wSpeed >= 100 ? 0 : Math.round(elapsed * (100 - wSpeed) / wSpeed);
+      schedule(delay);
+    }
+
+    self.onmessage = function (ev) {
+      var m = ev.data;
+      if (!m || !m.type) return;
+      if (m.type === 'init') {
+        clearTimer();
+        wTrainer = new Trainer(m.seed, m.mode);
+        wRunning = !!m.running;
+        wSpeed = clamp(m.speed, 0, 100);
+        self.postMessage(makeSnapshot(wTrainer, 0, true, true));
+        schedule(0);
+      } else if (m.type === 'speed') {
+        var prevSpeed = wSpeed;
+        wSpeed = clamp(m.speed, 0, 100);
+        if (wSpeed <= 0) clearTimer();
+        else if (wRunning && (wTimer === null || wSpeed > prevSpeed)) schedule(0);
+      } else if (m.type === 'running') {
+        wRunning = !!m.running;
+        if (!wRunning) clearTimer();
+        else if (wSpeed > 0 && wTimer === null) schedule(0);
+      } else if (m.type === 'mode' && wTrainer) {
+        wTrainer.mode = m.mode;
+        wTrainer.mastered = false;
+        wTrainer.evalIdx = 0;
+        if (wTrainer.champion) {
+          var re = wTrainer.validate(wTrainer.champion.w);
+          wTrainer.champion.val = re.fit;
+          wTrainer.champion.valLevel = wTrainer.level();
+          wTrainer.champion.fit = re.fit;
+          wTrainer.champion.level = wTrainer.level();
+        }
+        self.postMessage(makeSnapshot(wTrainer, wTrainer.history.length, false, true));
+      }
+    };
     return;
   }
 
   // ═══════════════════════════════════════════════════════════════
   //  PAGE
   // ═══════════════════════════════════════════════════════════════
+
+  var SCRIPT_URL = (document.currentScript && document.currentScript.src) || 'juggler-learn.js';
 
   function $(id) { return document.getElementById(id); }
 
@@ -414,7 +510,10 @@
   var lastChartKey = '';
 
   var state = {
-    trainer: null, budget: 8, demoSpeed: 1, training: true,
+    seed: 0, mode: 0, gen: 0, level: 1, mastered: false,
+    history: [], levelUps: [], champion: null, fallbackW: null,
+    speed: 100, demoSpeed: 1, training: true,
+    worker: null, workerReady: false, localTrainer: null,
     dark: new URLSearchParams(location.search).get('dark') === '1' ? 1 : 0,
     sim: null, simAcc: 0, simW: null, pause: 0, acts: makeActs()
   };
@@ -431,22 +530,85 @@
     }
   }
 
+  function syncFromSnapshot(m) {
+    if (!m || m.seed !== state.seed) return;
+    state.gen = m.gen;
+    state.level = m.level;
+    state.mastered = m.mastered;
+    state.levelUps = m.levelUps;
+    state.champion = m.champion;
+    if (m.fallbackW) state.fallbackW = m.fallbackW;
+    if (m.history) {
+      state.history = m.history;
+      lastChartKey = '';
+    } else if (m.historyDelta) {
+      for (var i = 0; i < m.historyDelta.length; i++) state.history.push(m.historyDelta[i]);
+    }
+    if (m.resetSim) ensureSim();
+  }
+
+  function enableFallback() {
+    if (state.worker) {
+      try { state.worker.terminate(); } catch (err) {}
+      state.worker = null;
+    }
+    state.workerReady = false;
+    if (!state.localTrainer) {
+      state.localTrainer = new Trainer(state.seed, state.mode);
+      syncFromSnapshot(makeSnapshot(state.localTrainer, 0, true, true));
+    }
+  }
+
+  function initWorker() {
+    if (typeof Worker === 'undefined') { enableFallback(); return; }
+    try {
+      var w = new Worker(SCRIPT_URL);
+      w.onmessage = function (ev) {
+        var m = ev.data;
+        if (!m || m.type !== 'state' || m.seed !== state.seed) return;
+        state.workerReady = true;
+        syncFromSnapshot(m);
+      };
+      w.onerror = function () { enableFallback(); };
+      state.worker = w;
+    } catch (err) {
+      enableFallback();
+    }
+  }
+
   function newTrainer() {
-    var seed = (Math.random() * 1e9) | 0;
-    state.trainer = new Trainer(seed, parseInt($('mode').value, 10));
-    state.sim = null;
-    state.simW = null;
+    state.seed = (Math.random() * 1e9) | 0;
+    state.mode = parseInt($('mode').value, 10);
+    state.gen = 0;
+    state.level = state.mode || 1;
+    state.mastered = false;
+    state.history = [];
+    state.levelUps = [];
+    state.champion = null;
+    state.fallbackW = randomWeights(mulberry32(state.seed));
+    state.training = true;
+    state.workerReady = false;
+    $('train').textContent = 'Pause training';
+    lastChartKey = '';
     ensureSim();
+    if (state.worker) {
+      state.worker.postMessage({
+        type: 'init', seed: state.seed, mode: state.mode,
+        running: state.training, speed: state.speed
+      });
+    } else {
+      state.localTrainer = new Trainer(state.seed, state.mode);
+      syncFromSnapshot(makeSnapshot(state.localTrainer, 0, true, true));
+    }
   }
 
   function currentWeights() {
-    var tr = state.trainer;
-    return tr.champion ? tr.champion.w : tr.pop[0].w;
+    return state.champion ? state.champion.w : state.fallbackW;
   }
 
   function ensureSim() {
     state.simW = currentWeights();
-    state.sim = makeSim(state.trainer.level(), (Math.random() * 1e9) | 0);
+    state.sim = makeSim(state.level, (Math.random() * 1e9) | 0);
     state.acts = makeActs();
     state.simAcc = 0;
     state.pause = 0;
@@ -547,11 +709,11 @@
 
   // ── network picture ───────────────────────────────────────────
 
-  var OUT_LABELS = ['left x', 'left y', 'right x', 'right y'];
+  var OUT_LABELS = ['left vx', 'left vy', 'right vx', 'right vy', 'L throw x', 'L throw y', 'R throw x', 'R throw y'];
 
   function nodePos(l, i, w, h) {
     var padX = 46, padY = 18;
-    var x = padX + (w - padX - 70) * l / (LAYERS.length - 1);
+    var x = padX + (w - padX - 78) * l / (LAYERS.length - 1);
     var n = LAYERS[l];
     var y = padY + (h - 2 * padY) * (n === 1 ? 0.5 : i / (n - 1));
     return [x, y];
@@ -598,7 +760,7 @@
     c.fillStyle = theme.muted;
     c.font = '11px system-ui, sans-serif';
     c.textBaseline = 'middle';
-    for (i = 0; i < 4; i++) {
+    for (i = 0; i < OUT_LABELS.length; i++) {
       var po = nodePos(LAYERS.length - 1, i, f.w, f.h);
       c.fillText(OUT_LABELS[i], po[0] + 12, po[1]);
     }
@@ -606,14 +768,14 @@
     c.fillText('inputs', 6, f.h - 3);
     c.fillText('hidden', nodePos(1, 0, f.w, f.h)[0] - 14, f.h - 3);
     c.fillText('hidden', nodePos(2, 0, f.w, f.h)[0] - 14, f.h - 3);
-    c.fillText('hand velocity', f.w - 82, f.h - 3);
+    c.fillText('outputs', f.w - 48, f.h - 3);
   }
 
   // ── learning chart ────────────────────────────────────────────
 
   function drawChart() {
-    var f = fit(chartCv), c = chartCtx, tr = state.trainer, hist = tr.history, theme = THEMES[state.dark];
-    var key = tr.seed + ':' + hist.length + ':' + state.dark + ':' + f.w + 'x' + f.h + '@' + f.dpr;
+    var f = fit(chartCv), c = chartCtx, hist = state.history, theme = THEMES[state.dark];
+    var key = state.seed + ':' + hist.length + ':' + state.dark + ':' + f.w + 'x' + f.h + '@' + f.dpr;
     if (key === lastChartKey) return;
     lastChartKey = key;
 
@@ -632,8 +794,8 @@
     function Y(v) { return T + ph * (1 - v / maxY); }
 
     c.strokeStyle = theme.grid; c.setLineDash([3, 4]);
-    for (k = 0; k < tr.levelUps.length; k++) {
-      var gx = X(Math.min(tr.levelUps[k], n - 1));
+    for (k = 0; k < state.levelUps.length; k++) {
+      var gx = X(Math.min(state.levelUps[k], n - 1));
       c.beginPath(); c.moveTo(gx, T); c.lineTo(gx, T + ph); c.stroke();
       c.fillText(String(k + 2), gx + 3, T + 11 + 12 * (k % 2));
     }
@@ -661,14 +823,14 @@
   // ── stats ─────────────────────────────────────────────────────
 
   function updateStats() {
-    var tr = state.trainer, ch = tr.champion, s = state.sim;
-    $('st-gen').textContent = tr.gen;
-    $('st-level').textContent = tr.level() + (tr.level() === 1 ? ' ball' : ' balls');
+    var ch = state.champion, s = state.sim;
+    $('st-gen').textContent = state.gen;
+    $('st-level').textContent = state.level + (state.level === 1 ? ' ball' : ' balls');
     $('st-best').textContent = ch ? ch.fit.toFixed(0) : '\u2013';
     $('st-catch').textContent = s.alt + s.same;
     $('st-time').textContent = s.t.toFixed(1) + ' s';
     var msg = 'learning\u2026';
-    if (tr.mastered) msg = 'has learned to juggle ' + MAX_BALLS + ' balls';
+    if (state.mastered) msg = 'has learned to juggle ' + MAX_BALLS + ' balls';
     else if (!state.training) msg = 'training paused';
     $('st-note').textContent = msg;
   }
@@ -700,7 +862,13 @@
   function frame(now) {
     var dt = last === null ? 0 : Math.min((now - last) / 1000, 0.1);
     last = now;
-    if (state.training && state.budget > 0) state.trainer.work(state.budget);
+    if (!state.worker && state.localTrainer && state.training && state.speed > 0) {
+      var prevHistLen = state.localTrainer.history.length;
+      state.localTrainer.work(Math.max(1, Math.round(state.speed * 0.2)));
+      if (state.localTrainer.history.length > prevHistLen) {
+        syncFromSnapshot(makeSnapshot(state.localTrainer, prevHistLen, false, false));
+      }
+    }
     stepDemo(dt);
     drawScene();
     drawNet();
@@ -711,40 +879,50 @@
 
   // ── controls ──────────────────────────────────────────────────
 
+  function setTraining(on) {
+    state.training = on;
+    $('train').textContent = on ? 'Pause training' : 'Resume training';
+    if (state.worker) state.worker.postMessage({ type: 'running', running: on });
+  }
+
   $('budget').addEventListener('input', function () {
-    state.budget = parseFloat(this.value);
-    $('budget-out').textContent = state.budget === 0 ? 'off' : state.budget + ' ms/frame';
+    state.speed = clamp(parseFloat(this.value), 0, 100);
+    $('budget-out').textContent = state.speed === 0 ? 'off' : state.speed + '%';
+    if (state.worker) state.worker.postMessage({ type: 'speed', speed: state.speed });
   });
   $('demo').addEventListener('input', function () {
     state.demoSpeed = parseFloat(this.value);
     $('demo-out').textContent = state.demoSpeed.toFixed(2) + '\u00d7';
   });
   $('mode').addEventListener('change', function () {
-    var tr = state.trainer;
-    tr.mode = parseInt(this.value, 10);
-    tr.mastered = false;
-    tr.evalIdx = 0;
-    if (tr.champion) {
-      var re = tr.validate(tr.champion.w);
-      tr.champion.val = re.fit;
-      tr.champion.valLevel = tr.level();
-      tr.champion.fit = re.fit;
-      tr.champion.level = tr.level();
+    state.mode = parseInt(this.value, 10);
+    state.mastered = false;
+    if (state.worker) {
+      state.worker.postMessage({ type: 'mode', mode: state.mode });
+    } else if (state.localTrainer) {
+      var tr = state.localTrainer;
+      tr.mode = state.mode;
+      tr.mastered = false;
+      tr.evalIdx = 0;
+      if (tr.champion) {
+        var re = tr.validate(tr.champion.w);
+        tr.champion.val = re.fit;
+        tr.champion.valLevel = tr.level();
+        tr.champion.fit = re.fit;
+        tr.champion.level = tr.level();
+      }
+      syncFromSnapshot(makeSnapshot(tr, tr.history.length, false, true));
     }
-    ensureSim();
   });
   $('dark').addEventListener('change', function () {
     state.dark = this.checked ? 1 : 0;
     applyTheme(true);
   });
   $('train').addEventListener('click', function () {
-    state.training = !state.training;
-    this.textContent = state.training ? 'Pause training' : 'Resume training';
+    setTraining(!state.training);
   });
   $('reset').addEventListener('click', function () {
     newTrainer();
-    $('train').textContent = 'Pause training';
-    state.training = true;
   });
 
   document.addEventListener('keydown', function (e) {
@@ -753,12 +931,12 @@
       var tag = e.target && e.target.tagName;
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'BUTTON' || tag === 'A') return;
       e.preventDefault();
-      state.training = !state.training;
-      $('train').textContent = state.training ? 'Pause training' : 'Resume training';
+      setTraining(!state.training);
     }
   });
 
   applyTheme(false);
+  initWorker();
   newTrainer();
   requestAnimationFrame(frame);
 })();
