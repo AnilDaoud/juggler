@@ -1,0 +1,68 @@
+# Juggler
+
+Two zero-dependency HTML5 Canvas juggling projects in plain JavaScript:
+
+1. **Juggler learns to juggle** — a browser-based neuroevolution demo where a tiny neural network learns from scratch to catch, hold, and aim throws for 1, 2, and 3 balls.
+2. **Juggler juggling jugglers** — an interactive Canvas recreation of the looping "juggler juggling jugglers" animation.
+
+## Live Demos
+
+- **Juggler learns to juggle:** https://anil.diwi.org/juggler/juggler-learn.html
+- **Juggler juggling jugglers:** https://anil.diwi.org/juggler/
+
+## Juggler Learns to Juggle
+
+Files: [`juggler-learn.html`](juggler-learn.html), [`juggler-learn.js`](juggler-learn.js)
+
+A small feedforward neural network controls two stick-figure hands and aims every throw—nobody hardcodes how to throw or catch.
+
+- **Network:** `28 → 12 → 10 → 8` with `tanh` activations (**566 parameters**).
+  - **Inputs (28):** up to 3 airborne balls sorted soonest-to-land first (position, velocity, predicted landing `x`, and time to land), plus each hand's position, velocity, and whether it is holding a ball.
+  - **Outputs (8):** target velocity `(vx, vy)` for each hand and throw velocity `(vx, vy)` for each hand.
+- **Physics & rendering:** 120 Hz simulation with 60 Hz control ticks and 2-segment inverse-kinematics arms.
+- **Training (neuroevolution):** population of 48 networks, elitism (top 4), tournament selection over the top 12 parents, and Gaussian mutations across randomized mutation rates/scales.
+- **Curriculum & verification:** in automatic mode, networks progress `1 → 2 → 3` balls after passing a 16-episode graduation check (allowing at most 1 drop), while continuing to evaluate on lower ball counts to prevent forgetting. Displayed champions only switch when a challenger beats them on a fixed 12-episode validation set.
+- **Performance:** training runs off the main thread in a Web Worker (same `juggler-learn.js` file, with an automatic main-thread fallback if Web Workers aren't available).
+- **Visualizers:** live firing network diagram (blue pushes, orange holds back, line thickness = weight magnitude) and a learning-curve chart showing best vs. average score across generations with dotted markers for level-ups.
+
+**Controls:** pause/resume training (`Space`), start a new brain, switch between automatic curriculum and fixed 1/2/3-ball mode, adjust training speed and playback speed, and toggle dark theme (`?dark=1`).
+
+## Juggler Juggling Jugglers
+
+Files: [`index.html`](index.html), [`juggler.js`](juggler.js), [`data.js`](data.js)
+
+An interactive HTML5 Canvas recreation of one large juggler juggling 5 smaller jugglers who share a looping track while juggling 20 balls across 4 orbits (2 orange, 1 red, 1 navy).
+
+- Smoothly interpolates keyframed tracks from [`data.js`](data.js) with Catmull-Rom splines over a 270-frame cycle (54-frame stagger between small jugglers).
+- Scales cleanly to any viewport and device pixel ratio.
+
+**Controls:** play/pause (`Space`), loop scrubber, speed, ball size, line thickness, motion trails, ball count, ball hue shift, dark theme, and reset. All control values sync to URL query parameters, and `?frame=N` opens the animation paused on a specific frame.
+
+## Running Locally
+
+There are no dependencies or build steps.
+
+- Opening [`index.html`](index.html) directly in a browser works as-is.
+- Serving the directory over HTTP enables Web Worker training for [`juggler-learn.html`](juggler-learn.html) (opening it via `file://` also works via main-thread fallback):
+
+  ```bash
+  python3 -m http.server
+  ```
+
+  Then visit `http://localhost:8000/` or `http://localhost:8000/juggler-learn.html`.
+
+## Project Files
+
+| File | Description |
+| --- | --- |
+| [`index.html`](index.html) | Page and controls UI for the "juggler juggling jugglers" animation |
+| [`juggler.js`](juggler.js) | Canvas renderer, spline sampling, trails, theme, and URL-synced controls |
+| [`data.js`](data.js) | Extracted looping tracks for the big juggler, small jugglers, and 4 ball orbits |
+| [`juggler-learn.html`](juggler-learn.html) | Page, layout, stats, and controls UI for the neuroevolution demo |
+| [`juggler-learn.js`](juggler-learn.js) | Simulation, neural net, neuroevolution trainer, Web Worker, and canvas visualizers |
+
+## Credits & License
+
+The motion data in [`data.js`](data.js) is a Canvas recreation traced from [**"Juggled jugglers [A]"**](https://www.reddit.com/r/perfectloops/comments/dpvu36/juggled_jugglers_a/) by **u/omnikrabundi**, created in [Juggling Lab](https://jugglinglab.org/) (spotted via [this `@abakcus` post on X](https://x.com/abakcus/status/2052226646141231333)).
+
+Code is released under the [MIT License](LICENSE).
