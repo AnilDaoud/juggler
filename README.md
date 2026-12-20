@@ -63,6 +63,6 @@ There are no dependencies or build steps.
 
 ## Credits & License
 
-The motion data in [`data.js`](data.js) is a Canvas recreation traced from [**"Juggled jugglers [A]"**](https://www.reddit.com/r/perfectloops/comments/dpvu36/juggled_jugglers_a/) by **u/omnikrabundi**, created in [Juggling Lab](https://jugglinglab.org/) (spotted via [this `@abakcus` post on X](https://x.com/abakcus/status/2052226646141231333)).
+The motion data in [`data.js`](data.js) is a Canvas recreation traced from [**"Juggled jugglers [A]"**](https://www.reddit.com/r/perfectloops/comments/dq2hwa/juggled_jugglers_a/) by **u/omnikrabundi**, created in [Juggling Lab](https://jugglinglab.org/) (spotted via [this `@abakcus` post on X](https://x.com/abakcus/status/2052226646141231333)).
 
 Code is released under the [MIT License](LICENSE).
