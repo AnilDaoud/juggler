@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -7,11 +7,22 @@
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   :root {
+    color-scheme: light;
+    --bg: #ffffff;
     --ink: #1a1923;
     --muted: rgba(26, 25, 35, 0.62);
+    --card: rgba(255, 255, 255, 0.94);
     --rule: rgba(26, 25, 35, 0.18);
   }
-  html, body { background: #fff; color: var(--ink); font: 14px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  html[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #111017;
+    --ink: #ecebf2;
+    --muted: rgba(236, 235, 242, 0.62);
+    --card: rgba(24, 23, 32, 0.94);
+    --rule: rgba(236, 235, 242, 0.22);
+  }
+  html, body { background: var(--bg); color: var(--ink); font: 14px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; }
   body { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 440px); }
   main { position: sticky; top: 0; height: 100vh; }
   #scene { display: block; width: 100%; height: 100%; }
@@ -28,7 +39,7 @@
   #chart { height: 130px; }
   .cap { color: var(--muted); font-size: 12px; margin-top: 4px; }
   button, select {
-    font: inherit; color: var(--ink); background: #fff;
+    font: inherit; color: var(--ink); background: var(--card);
     border: 1px solid var(--rule); border-radius: 6px; min-height: 36px; padding: 0 12px; cursor: pointer;
   }
   button:hover, select:hover { border-color: var(--ink); }
@@ -37,6 +48,8 @@
   .row input[type="range"] { grid-column: 1 / -1; width: 100%; height: 28px; accent-color: var(--ink); }
   .row output { color: var(--muted); font-variant-numeric: tabular-nums; }
   .row select { grid-column: 1 / -1; width: 100%; }
+  .check { display: flex; gap: 8px; align-items: center; min-height: 28px; cursor: pointer; }
+  .check input { width: 18px; height: 18px; accent-color: var(--ink); }
   a { color: var(--ink); }
   @media (max-width: 760px) {
     body { grid-template-columns: 1fr; }
@@ -95,6 +108,7 @@
     <label for="demo">Playback speed</label><output id="demo-out">1.00&times;</output>
     <input id="demo" type="range" min="0.25" max="2" step="0.05" value="1">
   </div>
+  <label class="check"><input id="dark" type="checkbox"> Dark theme</label>
   <p class="cap"><a href="index.html">See the original juggler of jugglers</a></p>
 </aside>
 

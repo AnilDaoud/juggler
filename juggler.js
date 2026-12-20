@@ -51,6 +51,7 @@
   var pos = 0;
   var playing = true;
   var frameParam = parseFloat(params.get('frame'));
+  var pinnedFrame = isFinite(frameParam) ? params.get('frame') : null;
   if (isFinite(frameParam)) { pos = mod(frameParam, N); playing = false; }
 
   // ── canvas sizing ─────────────────────────────────────────────
@@ -291,7 +292,7 @@
     Object.keys(DEFAULTS).forEach(function (k) {
       if (S[k] !== DEFAULTS[k]) p.set(k, INTEGER[k] ? S[k] : +S[k].toFixed(2));
     });
-    if (params.has('frame')) p.set('frame', params.get('frame'));
+    if (pinnedFrame !== null) p.set('frame', pinnedFrame);
     var qs = p.toString();
     history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + location.hash);
   }
@@ -299,6 +300,7 @@
   function setPlaying(on) {
     playing = on;
     playBtn.textContent = on ? 'Pause' : 'Play';
+    if (on && pinnedFrame !== null) { pinnedFrame = null; syncURL(); }
   }
 
   Object.keys(FORMAT).forEach(function (k) {
@@ -328,12 +330,16 @@
   ['pointerup', 'pointercancel', 'blur'].forEach(function (ev) {
     scrub.addEventListener(ev, function () { scrubbing = false; });
   });
-  scrub.addEventListener('input', function () { pos = parseFloat(scrub.value); });
+  scrub.addEventListener('input', function () {
+    pos = parseFloat(scrub.value);
+    if (pinnedFrame !== null) { pinnedFrame = null; syncURL(); }
+  });
 
   $('reset').addEventListener('click', function () {
     Object.keys(DEFAULTS).forEach(function (k) { S[k] = DEFAULTS[k]; });
     Object.keys(FORMAT).forEach(function (k) { $(k).value = S[k]; showValue(k); });
     darkBox.checked = false;
+    pinnedFrame = null;
     rebuildColors();
     syncURL();
   });
@@ -342,6 +348,21 @@
     var open = panel.hidden;
     panel.hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
+  });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !panel.hidden) {
+      panel.hidden = true;
+      toggle.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    if (e.code === 'Space' || e.key === ' ') {
+      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+      var tag = e.target && e.target.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'BUTTON' || tag === 'A') return;
+      e.preventDefault();
+      setPlaying(!playing);
+    }
   });
 
   setPlaying(playing);

@@ -97,11 +97,12 @@
     }
     var first = rng() < 0.5 ? 0 : 1;   // which hand starts with a ball
     for (var i = 0; i < nBalls; i++) {
-      var b = { x: 0, y: 0, vx: 0, vy: 0, held: -1, lastHand: -1, color: i % 3, trail: [] };
+      var b = { x: 0, y: 0, vx: 0, vy: 0, held: -1, lastHand: -1, color: i % 3 };
       if (i < 2) {
         var hh = (first + i) % 2;
         b.held = hh; b.x = s.hands[hh].x; b.y = s.hands[hh].y;
         s.hands[hh].ball = i;
+        if (i === 1) s.hands[hh].hold = DWELL - (0.32 + rng() * 0.16);
       } else {
         b.x = CX + (rng() - 0.5) * 160; b.y = 300 + rng() * 120; b.vx = (rng() - 0.5) * 120;
       }
@@ -268,14 +269,18 @@
 
   // In automatic mode every brain is also tested on the easier ball counts, so
   // moving up a level can't make it forget how to juggle fewer balls.
-  Trainer.prototype.episodeLevel = function (e) {
-    return this.mode ? this.mode : 1 + (e % this.autoLevel);
+  Trainer.prototype.episodeLevel = function (e, total, fixed) {
+    if (this.mode || this.autoLevel === 1) return this.mode || 1;
+    var top = this.autoLevel, n = total || EVAL_EPS;
+    var easier = Math.max(1, Math.floor(n / 4));
+    if (e < n - easier) return top;
+    return 1 + ((e + (fixed ? 0 : this.gen)) % (top - 1));
   };
 
   Trainer.prototype.validate = function (w) {
     var tot = 0, ok = true;
     for (var e = 0; e < VAL_EPS; e++) {
-      var r = runEpisode(w, this.episodeLevel(e), 424242 + e * 131, EPISODE);
+      var r = runEpisode(w, this.episodeLevel(e, VAL_EPS, true), 424242 + e * 131, EPISODE);
       tot += r.fitness / VAL_EPS; ok = ok && r.survived;
     }
     return { fit: tot, ok: ok };
@@ -285,7 +290,7 @@
     var g = this.pop[this.evalIdx];
     var fit = 0, alt = 1e9, sec = 1e9, ok = true;
     for (var e = 0; e < EVAL_EPS; e++) {
-      var r = runEpisode(g.w, this.episodeLevel(e), this.gen * 1013 + 17 + e * 997, EPISODE);
+      var r = runEpisode(g.w, this.episodeLevel(e, EVAL_EPS, false), this.gen * 1013 + 17 + e * 997, EPISODE);
       fit += r.fitness / EVAL_EPS;
       alt = Math.min(alt, r.alt); sec = Math.min(sec, r.seconds); ok = ok && r.survived;
     }
@@ -299,13 +304,14 @@
     do { this.evalNext(); } while (performance.now() < end);
   };
 
-  // Graduation exam: the brain must survive every run, with most of them on the
-  // current top ball count, so a lucky streak can't pass it.
+  // Graduation exam: the brain may drop at most 1 of VERIFY_EPS runs (15/16),
+  // with most of them on the current top ball count, so a fluke can't stall it.
   Trainer.prototype.verified = function (w) {
     var top = this.mode || this.autoLevel;
+    var fails = 0;
     for (var k = 0; k < VERIFY_EPS; k++) {
       var lv = k < VERIFY_EPS - 2 * (top - 1) ? top : 1 + ((k - (VERIFY_EPS - 2 * (top - 1))) % (top - 1 || 1));
-      if (!runEpisode(w, lv, 90001 + k * 77 + this.gen * 7, EPISODE).survived) return false;
+      if (!runEpisode(w, lv, 90001 + k * 77 + this.gen * 7, EPISODE).survived && ++fails > 1) return false;
     }
     return true;
   };
@@ -387,18 +393,43 @@
 
   function $(id) { return document.getElementById(id); }
 
-  var INK = '#1a1923';
-  var BALL_COLORS = ['#e77e17', '#b90e21', '#150b75'];
-  var POS_COLOR = '#2f6fb0', NEG_COLOR = '#d2551c';
+  var THEMES = [
+    {
+      bg: '#ffffff', ink: '#1a1923', muted: 'rgba(26,25,35,0.65)',
+      rule: 'rgba(26,25,35,0.25)', grid: 'rgba(26,25,35,0.35)', mean: 'rgba(26,25,35,0.4)',
+      pos: '#2f6fb0', neg: '#d2551c', drop: '#c0182b',
+      balls: ['#e77e17', '#b90e21', '#150b75']
+    },
+    {
+      bg: '#111017', ink: '#ecebf2', muted: 'rgba(236,235,242,0.65)',
+      rule: 'rgba(236,235,242,0.25)', grid: 'rgba(236,235,242,0.35)', mean: 'rgba(236,235,242,0.45)',
+      pos: '#5aa0e8', neg: '#f07b42', drop: '#f05265',
+      balls: ['#f0a960', '#e3485a', '#4f45d4']
+    }
+  ];
 
   var sceneCv = $('scene'), sceneCtx = sceneCv.getContext('2d');
   var netCv = $('net'), netCtx = netCv.getContext('2d');
   var chartCv = $('chart'), chartCtx = chartCv.getContext('2d');
+  var lastChartKey = '';
 
   var state = {
     trainer: null, budget: 8, demoSpeed: 1, training: true,
+    dark: new URLSearchParams(location.search).get('dark') === '1' ? 1 : 0,
     sim: null, simAcc: 0, simW: null, pause: 0, acts: makeActs()
   };
+
+  function applyTheme(syncUrl) {
+    document.documentElement.setAttribute('data-theme', state.dark ? 'dark' : 'light');
+    $('dark').checked = !!state.dark;
+    lastChartKey = '';
+    if (syncUrl) {
+      var p = new URLSearchParams(location.search);
+      if (state.dark) p.set('dark', '1'); else p.delete('dark');
+      var qs = p.toString();
+      history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + location.hash);
+    }
+  }
 
   function newTrainer() {
     var seed = (Math.random() * 1e9) | 0;
@@ -416,7 +447,6 @@
   function ensureSim() {
     state.simW = currentWeights();
     state.sim = makeSim(state.trainer.level(), (Math.random() * 1e9) | 0);
-    state.sim.finished = false;
     state.acts = makeActs();
     state.simAcc = 0;
     state.pause = 0;
@@ -426,7 +456,6 @@
 
   // ── sizing ────────────────────────────────────────────────────
 
-  var dprs = {};
   function fit(cv) {
     var dpr = window.devicePixelRatio || 1;
     var r = cv.getBoundingClientRect();
@@ -451,27 +480,27 @@
   }
 
   function drawScene() {
-    var f = fit(sceneCv), c = sceneCtx;
+    var f = fit(sceneCv), c = sceneCtx, theme = THEMES[state.dark];
     var s = state.sim;
     var scale = Math.min(f.w / VIEW.w, f.h / VIEW.h);
     var ox = (f.w - VIEW.w * scale) / 2 - VIEW.x * scale;
     var oy = (f.h - VIEW.h * scale) / 2 - VIEW.y * scale;
 
     c.setTransform(f.dpr, 0, 0, f.dpr, 0, 0);
-    c.fillStyle = '#fff';
+    c.fillStyle = theme.bg;
     c.fillRect(0, 0, f.w, f.h);
     c.setTransform(f.dpr * scale, 0, 0, f.dpr * scale, f.dpr * ox, f.dpr * oy);
     c.lineCap = 'round'; c.lineJoin = 'round';
 
     // floor
-    c.strokeStyle = 'rgba(26,25,35,0.25)';
+    c.strokeStyle = theme.rule;
     c.lineWidth = 2;
     c.setLineDash([10, 10]);
     c.beginPath(); c.moveTo(VIEW.x - 40, FLOOR); c.lineTo(VIEW.x + VIEW.w + 40, FLOOR); c.stroke();
     c.setLineDash([]);
 
     // body
-    c.strokeStyle = INK;
+    c.strokeStyle = theme.ink;
     c.lineWidth = 3;
     c.beginPath(); c.ellipse(CX, 538, 23.5, 30.5, 0, 0, Math.PI * 2); c.stroke();
     c.beginPath();
@@ -492,7 +521,7 @@
     for (i = 0; i < s.balls.length; i++) {
       b = s.balls[i];
       tr = state.trails[i];
-      c.strokeStyle = BALL_COLORS[b.color];
+      c.strokeStyle = theme.balls[b.color];
       for (j = 1; j < tr.length; j++) {
         c.globalAlpha = 0.35 * j / tr.length;
         c.lineWidth = 9 * j / tr.length + 1;
@@ -501,17 +530,17 @@
     }
     c.globalAlpha = 1;
     for (h = 0; h < 2; h++) {
-      c.fillStyle = INK;
+      c.fillStyle = theme.ink;
       c.beginPath(); c.arc(s.hands[h].x, s.hands[h].y, 4.5, 0, Math.PI * 2); c.fill();
     }
     for (i = 0; i < s.balls.length; i++) {
       b = s.balls[i];
-      c.fillStyle = BALL_COLORS[b.color];
+      c.fillStyle = theme.balls[b.color];
       c.beginPath(); c.arc(b.x, Math.min(b.y, FLOOR), 10, 0, Math.PI * 2); c.fill();
     }
     if (s.over && s.dropped >= 0) {
       var d = s.balls[s.dropped];
-      c.strokeStyle = '#c0182b'; c.lineWidth = 3;
+      c.strokeStyle = theme.drop; c.lineWidth = 3;
       c.beginPath(); c.arc(Math.min(Math.max(d.x, VIEW.x), VIEW.x + VIEW.w), FLOOR, 20, 0, Math.PI * 2); c.stroke();
     }
   }
@@ -529,7 +558,7 @@
   }
 
   function drawNet() {
-    var f = fit(netCv), c = netCtx, w = currentWeights(), acts = state.acts;
+    var f = fit(netCv), c = netCtx, w = currentWeights(), acts = state.acts, theme = THEMES[state.dark];
     c.setTransform(f.dpr, 0, 0, f.dpr, 0, 0);
     c.clearRect(0, 0, f.w, f.h);
     var off = 0, l, i, j, maxW = 1e-9;
@@ -543,7 +572,7 @@
           var wt = w[off + j * nIn + i], mag = Math.abs(wt) / maxW;
           if (mag < 0.04) continue;
           var p1 = nodePos(l, i, f.w, f.h);
-          c.strokeStyle = wt > 0 ? POS_COLOR : NEG_COLOR;
+          c.strokeStyle = wt > 0 ? theme.pos : theme.neg;
           c.globalAlpha = Math.min(1, 0.08 + 0.8 * mag);
           c.lineWidth = 0.3 + 2.2 * mag;
           c.beginPath(); c.moveTo(p1[0], p1[1]); c.lineTo(p2[0], p2[1]); c.stroke();
@@ -559,14 +588,14 @@
         var a = clamp(acts[l][i], -1, 1);
         var r = l === 0 ? 3.4 : 6;
         c.beginPath(); c.arc(p[0], p[1], r, 0, Math.PI * 2);
-        c.fillStyle = '#fff'; c.fill();
+        c.fillStyle = theme.bg; c.fill();
         c.globalAlpha = Math.abs(a);
-        c.fillStyle = a >= 0 ? POS_COLOR : NEG_COLOR; c.fill();
+        c.fillStyle = a >= 0 ? theme.pos : theme.neg; c.fill();
         c.globalAlpha = 1;
-        c.strokeStyle = INK; c.lineWidth = 1; c.stroke();
+        c.strokeStyle = theme.ink; c.lineWidth = 1; c.stroke();
       }
     }
-    c.fillStyle = 'rgba(26,25,35,0.65)';
+    c.fillStyle = theme.muted;
     c.font = '11px system-ui, sans-serif';
     c.textBaseline = 'middle';
     for (i = 0; i < 4; i++) {
@@ -583,13 +612,17 @@
   // ── learning chart ────────────────────────────────────────────
 
   function drawChart() {
-    var f = fit(chartCv), c = chartCtx, hist = state.trainer.history;
+    var f = fit(chartCv), c = chartCtx, tr = state.trainer, hist = tr.history, theme = THEMES[state.dark];
+    var key = tr.seed + ':' + hist.length + ':' + state.dark + ':' + f.w + 'x' + f.h + '@' + f.dpr;
+    if (key === lastChartKey) return;
+    lastChartKey = key;
+
     c.setTransform(f.dpr, 0, 0, f.dpr, 0, 0);
     c.clearRect(0, 0, f.w, f.h);
     var L = 34, R = 8, T = 8, B = 20, pw = f.w - L - R, ph = f.h - T - B;
-    c.strokeStyle = 'rgba(26,25,35,0.25)'; c.lineWidth = 1;
+    c.strokeStyle = theme.rule; c.lineWidth = 1;
     c.strokeRect(L + 0.5, T + 0.5, pw, ph);
-    c.fillStyle = 'rgba(26,25,35,0.65)'; c.font = '11px system-ui, sans-serif';
+    c.fillStyle = theme.muted; c.font = '11px system-ui, sans-serif';
     if (hist.length < 2) { c.fillText('learning curve appears here', L + 10, T + ph / 2); return; }
 
     var n = hist.length, maxY = 40, k;
@@ -598,8 +631,7 @@
     function X(g) { return L + pw * g / (n - 1); }
     function Y(v) { return T + ph * (1 - v / maxY); }
 
-    var tr = state.trainer;
-    c.strokeStyle = 'rgba(26,25,35,0.35)'; c.setLineDash([3, 4]);
+    c.strokeStyle = theme.grid; c.setLineDash([3, 4]);
     for (k = 0; k < tr.levelUps.length; k++) {
       var gx = X(Math.min(tr.levelUps[k], n - 1));
       c.beginPath(); c.moveTo(gx, T); c.lineTo(gx, T + ph); c.stroke();
@@ -615,15 +647,15 @@
       }
       c.stroke();
     }
-    series('mean', 'rgba(26,25,35,0.4)', 1.5);
-    series('best', POS_COLOR, 2);
+    series('mean', theme.mean, 1.5);
+    series('best', theme.pos, 2);
 
-    c.fillStyle = 'rgba(26,25,35,0.65)';
+    c.fillStyle = theme.muted;
     c.fillText(String(maxY), 4, T + 8);
     c.fillText('0', 22, T + ph);
     c.fillText('generation ' + hist[n - 1].gen, L, f.h - 5);
-    c.fillStyle = POS_COLOR; c.fillText('best', f.w - 78, f.h - 5);
-    c.fillStyle = 'rgba(26,25,35,0.65)'; c.fillText('average', f.w - 46, f.h - 5);
+    c.fillStyle = theme.pos; c.fillText('best', f.w - 78, f.h - 5);
+    c.fillStyle = theme.muted; c.fillText('average', f.w - 46, f.h - 5);
   }
 
   // ── stats ─────────────────────────────────────────────────────
@@ -692,6 +724,18 @@
     tr.mode = parseInt(this.value, 10);
     tr.mastered = false;
     tr.evalIdx = 0;
+    if (tr.champion) {
+      var re = tr.validate(tr.champion.w);
+      tr.champion.val = re.fit;
+      tr.champion.valLevel = tr.level();
+      tr.champion.fit = re.fit;
+      tr.champion.level = tr.level();
+    }
+    ensureSim();
+  });
+  $('dark').addEventListener('change', function () {
+    state.dark = this.checked ? 1 : 0;
+    applyTheme(true);
   });
   $('train').addEventListener('click', function () {
     state.training = !state.training;
@@ -703,6 +747,18 @@
     state.training = true;
   });
 
+  document.addEventListener('keydown', function (e) {
+    if (e.code === 'Space' || e.key === ' ') {
+      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+      var tag = e.target && e.target.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'BUTTON' || tag === 'A') return;
+      e.preventDefault();
+      state.training = !state.training;
+      $('train').textContent = state.training ? 'Pause training' : 'Resume training';
+    }
+  });
+
+  applyTheme(false);
   newTrainer();
   requestAnimationFrame(frame);
 })();
